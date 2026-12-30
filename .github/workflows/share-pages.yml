@@ -1,0 +1,27 @@
+# 公開中の作品を1時間ごとに見て、共有用のページ（games/）を作り直す。変わったときだけ保存する。
+name: 作品の共有ページ
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency: share-pages
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - run: node .github/share-pages.mjs .
+        env:
+          SUPABASE_KEY: sb_publishable_XDrvJs8quRuShq7bEXdHNw_X1eSi0oL # サイトでも公開している、読むだけの鍵
+      - run: |
+          git add -A games
+          if git diff --cached --quiet; then echo 変わりなし; exit 0; fi
+          git -c user.name=hamatta-bot -c user.email=hamatta-bot@users.noreply.github.com commit -qm '共有用のページを更新'
+          git push
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
+        env:
+          GH_TOKEN: ${{ github.token }}
