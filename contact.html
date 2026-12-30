@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <meta name="theme-color" content="#0c0e1c" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="description" content="みんなが作った無料のゲームを、遊んで応援できる場所。インストールはいりません。" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Hamatta" />
@@ -16,14 +16,16 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Hamatta</title>
+    <link rel="preload" href="/fonts/seed-700-a.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/fonts/fonts.css" />
     <script>
       try {
-        var t = localStorage.getItem('asobidana:theme') || 'dark'
-        if (t === 'light' || (t === 'system' && matchMedia('(prefers-color-scheme: light)').matches)) document.documentElement.dataset.theme = 'light'
+        var t = localStorage.getItem('asobidana:theme') || 'light'
+        if (t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark'
       } catch (e) {}
     </script>
-    <script type="module" crossorigin src="/assets/index-BWug2Yn5.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-Bc6njLT3.css">
+    <script type="module" crossorigin src="/assets/index-BtWu0uLm.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-C-ZQ0Q8H.css">
   </head>
   <body>
     <div id="root"></div>

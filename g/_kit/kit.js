@@ -16,9 +16,9 @@
     const q = qs.get('theme')
     if (q) return q
     try {
-      return localStorage.getItem('asobidana:theme') || 'dark'
+      return localStorage.getItem('asobidana:theme') || 'light'
     } catch {
-      return 'dark'
+      return 'light'
     }
   }
   const mq = matchMedia('(prefers-color-scheme: light)')
