@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ちいさな庭</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+/* 本当の時間で育つ、ちいさな庭。ライトは昼の庭、ダークは蛍の飛ぶ夜の庭 */
+.bd{position:relative;width:100%;height:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:3.5%;padding:6%;border-radius:28px;overflow:hidden;
+  background:radial-gradient(circle at 20% 15%,#5c8f4a,#2f5a2c 70%);box-shadow:var(--depth),inset 0 0 0 3px rgba(255,255,255,.06)}
+html.light .bd{background:radial-gradient(circle at 20% 15%,#a7d77f,#6fae55 70%)}
+.bd::before{content:"";position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(2px 3px at 10% 20%,rgba(255,255,255,.12),transparent),radial-gradient(2px 3px at 60% 10%,rgba(255,255,255,.1),transparent),radial-gradient(2px 3px at 85% 55%,rgba(255,255,255,.12),transparent),radial-gradient(2px 3px at 30% 80%,rgba(255,255,255,.1),transparent)}
+.p{position:relative;border:0;padding:0;border-radius:22%;cursor:pointer;background:radial-gradient(circle at 50% 35%,#8a5f3c,#5e3d22 75%);box-shadow:inset 0 -5px 0 rgba(0,0,0,.25),inset 0 4px 8px rgba(255,255,255,.08),0 4px 0 rgba(0,0,0,.2);transition:transform .12s}
+.p:active{transform:scale(.95)}
+.p.lock{background:repeating-linear-gradient(45deg,rgba(255,255,255,.08) 0 6px,transparent 6px 12px),rgba(0,0,0,.18);box-shadow:inset 0 0 0 2px rgba(255,255,255,.18);color:#fff;font-weight:800;font-size:13px;display:grid;place-content:center;gap:2px}
+.p.lock small{font-size:11px;opacity:.85}
+.p svg{position:absolute;left:4%;right:4%;bottom:6%;width:92%;height:auto;overflow:visible}
+.p.s3 svg{animation:sway 3.6s ease-in-out infinite;transform-origin:50% 100%}
+@keyframes sway{50%{transform:rotate(2.2deg)}}
+.p .t{position:absolute;left:50%;top:7%;transform:translateX(-50%);padding:1px 7px;border-radius:999px;background:rgba(0,0,0,.45);color:#fff;font-size:11px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.p .t::after{content:attr(data-t)}
+.p .t:empty:not([data-t])::after,.p .t[data-t=""]{display:none}
+.p .ring{position:absolute;left:12%;right:12%;bottom:4%;height:5px;border-radius:3px;background:rgba(0,0,0,.35);overflow:hidden}
+.p .ring i{display:block;height:100%;width:calc(var(--g) * 100%);background:linear-gradient(90deg,#9be36b,#ffe066);border-radius:3px}
+.p.wet::before{content:"";position:absolute;inset:0;border-radius:inherit;background:radial-gradient(circle at 50% 60%,rgba(90,170,255,.35),transparent 70%);pointer-events:none}
+.p.s3::after{content:"";position:absolute;inset:-4%;border-radius:26%;box-shadow:0 0 0 2px rgba(255,236,150,.8),0 0 18px rgba(255,236,150,.6);animation:ready 1.6s ease-in-out infinite;pointer-events:none}
+@keyframes ready{50%{opacity:.35}}
+.fly{position:absolute;width:5px;height:5px;border-radius:50%;background:#fff7a8;box-shadow:0 0 10px 3px rgba(255,240,140,.7);pointer-events:none;animation:fly var(--d) ease-in-out infinite alternate;opacity:.9}
+html.light .fly{display:none}
+@keyframes fly{0%{transform:translate(0,0);opacity:.2}50%{opacity:1}100%{transform:translate(var(--x),var(--y));opacity:.3}}
+.pop{position:absolute;z-index:5;font-weight:800;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.4);pointer-events:none;animation:pop2 1s ease-out forwards}
+@keyframes pop2{to{transform:translateY(-40px);opacity:0}}
+.shop{display:grid;gap:8px;margin-top:6px}
+.shop button{display:grid;grid-template-columns:46px minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 12px 8px 8px;border:0;border-radius:16px;background:var(--panel);box-shadow:var(--rim);color:var(--ink);text-align:left;cursor:pointer}
+.shop button:disabled{opacity:.45;cursor:not-allowed}
+.shop svg{width:46px;height:46px;border-radius:12px;background:rgba(0,0,0,.12)}
+.shop b{display:block;font-size:15px}.shop small{display:block;font-size:12px;color:var(--dim)}
+.shop em{font-style:normal;font-weight:800;font-size:15px;white-space:nowrap}
+.dex{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:6px}
+.dex div{display:grid;justify-items:center;gap:2px;padding:8px 4px;border-radius:14px;background:var(--panel);text-align:center;font-size:12px}
+.dex svg{width:54px;height:54px}
+.dex .no svg{filter:grayscale(1) brightness(.4);opacity:.5}
+.dex b{font-size:13px}
+.cover .bd{border-radius:0;box-shadow:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="dexb" type="button">図鑑</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="bd" id="bd" role="grid" aria-label="ちいさな庭"></div></div></div>
+  <div class="foot chips"><span class="chip">🌸 花びら <b id="cn">0</b></span><span class="chip">咲いた <b id="nb">0</b></span><span class="chip dim" id="tip">空いた土を押して、種をまく</span></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const bd = K.$('#bd'), st = K.$('#st')
+/** 花の種類。grow は育つ秒数、cost は種の値段、sell は売ったときの花びら */
+const F = {
+  tanpopo: { name: 'たんぽぽ', grow: 30, cost: 2, sell: 5, col: '#ffd23f', col2: '#f2a900' },
+  tulip: { name: 'チューリップ', grow: 120, cost: 10, sell: 26, col: '#ff5d73', col2: '#d93a55' },
+  asagao: { name: 'あさがお', grow: 360, cost: 30, sell: 75, col: '#6f7dff', col2: '#4a4fd8' },
+  himawari: { name: 'ひまわり', grow: 900, cost: 80, sell: 200, col: '#ffc21a', col2: '#e89a00' },
+  ajisai: { name: 'あじさい', grow: 2400, cost: 180, sell: 450, col: '#8fa8ff', col2: '#b98aff' },
+  sakura: { name: 'さくら', grow: 7200, cost: 400, sell: 1100, col: '#ffc0d3', col2: '#ff8fb1' },
+}
+const GOLD = ['#ffe27a', '#f2b416']
+const PLOT_COST = [0, 0, 0, 0, 40, 90, 160, 260, 400]
+const WATER = 300
+let G = null
+
+const now = () => Date.now() / 1000
+function load() {
+  G = K.store.get('garden', null) || { coin: 15, open: 4, tiles: Array(9).fill(null), dex: {} }
+}
+const save = () => K.store.set('garden', G)
+/** 育った秒数（水をあげた間は2倍の速さ） */
+function grown(p, t = now()) {
+  const w = Math.max(0, Math.min(t, p.we || 0) - (p.ws || 0))
+  return t - p.t0 + (p.boost || 0) + w
+}
+const prog = (p) => Math.min(1, grown(p) / F[p.k].grow)
+const stageOf = (g) => (g >= 1 ? 3 : g >= 0.6 ? 2 : g >= 0.22 ? 1 : 0)
+const left = (p) => Math.max(0, F[p.k].grow - grown(p))
+const fmt = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}時間${Math.floor((s % 3600) / 60)}分` : s >= 60 ? `${Math.floor(s / 60)}分${Math.floor(s % 60)}秒` : `${Math.ceil(s)}秒`)
+
+/** 植物の絵（SVG）。st: 0 土, 1 芽, 2 つぼみ, 3 花 */
+function plant(k, st, gold) {
+  const f = F[k]
+  const c1 = gold ? GOLD[0] : f.col, c2 = gold ? GOLD[1] : f.col2
+  const tall = k === 'himawari' ? 1.25 : k === 'sakura' ? 1 : 0.9
+  const stemH = st === 1 ? 22 : st === 2 ? 46 * tall : 56 * tall
+  const top = 92 - stemH
+  let s = `<svg viewBox="0 0 100 100" aria-hidden="true">`
+  s += `<ellipse cx="50" cy="93" rx="22" ry="5" fill="rgba(0,0,0,.25)"/>`
+  if (st === 0) return s + `<ellipse cx="50" cy="90" rx="16" ry="7" fill="#6b4528"/><ellipse cx="50" cy="87" rx="4" ry="3" fill="#c79a5a"/></svg>`
+  if (k === 'sakura' && st >= 2) {
+    s += `<path d="M50 92 C48 75 52 66 46 56 M50 74 C58 68 62 64 68 58" stroke="#6b4528" stroke-width="5" fill="none" stroke-linecap="round"/>`
+    const blos = st === 3 ? [[46, 50, 18], [66, 54, 14], [32, 60, 12], [58, 40, 13], [74, 46, 10]] : [[46, 54, 10], [66, 56, 8]]
+    for (const [x, y, r] of blos) s += `<circle cx="${x}" cy="${y}" r="${r}" fill="${st === 3 ? c1 : '#7fbf5a'}" opacity=".95"/>`
+    if (st === 3) for (const [x, y] of [[40, 46], [52, 42], [64, 52], [34, 58], [70, 44]]) s += `<circle cx="${x}" cy="${y}" r="2.6" fill="#fff"/>`
+    return s + `</svg>`
+  }
+  s += `<path d="M50 92 L50 ${top}" stroke="#4f9a3a" stroke-width="3.5" stroke-linecap="round"/>`
+  s += `<path d="M50 ${92 - stemH * 0.3} C38 ${86 - stemH * 0.3} 34 ${80 - stemH * 0.3} 36 ${74 - stemH * 0.3} C44 ${76 - stemH * 0.3} 49 ${82 - stemH * 0.3} 50 ${88 - stemH * 0.3}Z" fill="#62b347"/>`
+  s += `<path d="M50 ${92 - stemH * 0.5} C62 ${86 - stemH * 0.5} 66 ${80 - stemH * 0.5} 64 ${74 - stemH * 0.5} C56 ${76 - stemH * 0.5} 51 ${82 - stemH * 0.5} 50 ${88 - stemH * 0.5}Z" fill="#56a53e"/>`
+  if (st === 1) return s + `</svg>`
+  if (st === 2) return s + `<ellipse cx="50" cy="${top - 4}" rx="7" ry="10" fill="${c2}"/><path d="M43 ${top} Q50 ${top + 6} 57 ${top}" fill="#4f9a3a"/></svg>`
+  const y = top - 6
+  if (k === 'tanpopo') {
+    for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; s += `<ellipse cx="${50 + Math.cos(a) * 9}" cy="${y + Math.sin(a) * 9}" rx="6" ry="2.6" transform="rotate(${(a * 180) / Math.PI} ${50 + Math.cos(a) * 9} ${y + Math.sin(a) * 9})" fill="${c1}"/>` }
+    s += `<circle cx="50" cy="${y}" r="7" fill="${c2}"/>`
+  } else if (k === 'tulip') {
+    s += `<path d="M36 ${y - 8} Q38 ${y + 14} 50 ${y + 14} Q62 ${y + 14} 64 ${y - 8} Q57 ${y - 2} 54 ${y - 14} Q50 ${y - 4} 46 ${y - 14} Q43 ${y - 2} 36 ${y - 8}Z" fill="${c1}"/><path d="M46 ${y - 12} Q50 ${y + 8} 54 ${y - 12}" fill="${c2}" opacity=".7"/>`
+  } else if (k === 'asagao') {
+    s += `<circle cx="50" cy="${y}" r="17" fill="${c1}"/><circle cx="50" cy="${y}" r="9" fill="#eef1ff"/><path d="M50 ${y - 17} L50 ${y + 17} M33 ${y} L67 ${y} M38 ${y - 12} L62 ${y + 12} M62 ${y - 12} L38 ${y + 12}" stroke="${c2}" stroke-width="1.4" opacity=".6"/><circle cx="50" cy="${y}" r="3" fill="#ffe27a"/>`
+  } else if (k === 'himawari') {
+    for (let i = 0; i < 18; i++) { const a = (i / 18) * Math.PI * 2; s += `<ellipse cx="${50 + Math.cos(a) * 15}" cy="${y + Math.sin(a) * 15}" rx="8" ry="3.6" transform="rotate(${(a * 180) / Math.PI} ${50 + Math.cos(a) * 15} ${y + Math.sin(a) * 15})" fill="${c1}"/>` }
+    s += `<circle cx="50" cy="${y}" r="11" fill="#6b4024"/><circle cx="50" cy="${y}" r="7" fill="#4a2a15" opacity=".6"/>`
+  } else if (k === 'ajisai') {
+    for (const [dx, dy] of [[-10, -4], [0, -9], [10, -4], [-7, 6], [7, 6], [0, 0]]) {
+      const cx = 50 + dx, cy = y + dy
+      s += `<g fill="${(dx + dy) % 2 ? c1 : c2}"><circle cx="${cx - 3}" cy="${cy}" r="3.4"/><circle cx="${cx + 3}" cy="${cy}" r="3.4"/><circle cx="${cx}" cy="${cy - 3}" r="3.4"/><circle cx="${cx}" cy="${cy + 3}" r="3.4"/></g><circle cx="${cx}" cy="${cy}" r="1.3" fill="#fff"/>`
+    }
+  }
+  if (gold) s += `<circle cx="${50 + 12}" cy="${y - 12}" r="2.4" fill="#fff"/><circle cx="${50 - 14}" cy="${y + 4}" r="1.6" fill="#fff"/>`
+  return s + `</svg>`
+}
+
+function draw() {
+  bd.replaceChildren()
+  G.tiles.forEach((p, i) => {
+    if (i >= G.open) {
+      const cost = PLOT_COST[i]
+      const isNext = i === G.open
+      bd.append(K.h('button', { class: 'p lock', type: 'button', 'data-i': i, 'aria-label': isNext ? `土地を広げる（花びら${cost}）` : 'まだ広げられない土地', onclick: () => isNext && buyPlot(i) }, isNext ? K.h('span', {}, '広げる') : '', isNext ? K.h('small', {}, `🌸${cost}`) : ''))
+      return
+    }
+    const b = K.h('button', { class: 'p', type: 'button', 'data-i': i, onclick: () => tap(i) })
+    if (p) {
+      const g = prog(p), sg = stageOf(g)
+      b.classList.add('s' + sg)
+      b.dataset.k = p.k
+      b.insertAdjacentHTML('beforeend', plant(p.k, sg, p.gold))
+      b.append(K.h('span', { class: 't' }))
+      if (sg < 3) b.append(K.h('span', { class: 'ring' }, K.h('i')))
+    } else b.setAttribute('aria-label', '空いている土。押すと種をまく')
+    bd.append(b)
+  })
+  // 夜の庭の蛍
+  for (let i = 0; i < 6; i++) bd.append(K.h('i', { class: 'fly', style: { left: `${10 + ((i * 37) % 80)}%`, top: `${8 + ((i * 53) % 80)}%`, '--x': `${(i % 2 ? 1 : -1) * (20 + i * 6)}px`, '--y': `${(i % 3 ? -1 : 1) * (16 + i * 4)}px`, '--d': `${3 + (i % 4)}s` } }))
+  tick()
+}
+/** 毎秒: 残り時間と育ち具合を書きかえる（属性と変数だけ。花が咲いたら描き直す） */
+function tick() {
+  let bloomed = 0, redraw = false
+  for (const b of bd.querySelectorAll('.p:not(.lock)')) {
+    const p = G.tiles[+b.dataset.i]
+    if (!p) continue
+    const g = prog(p), sg = stageOf(g)
+    if (!b.classList.contains('s' + sg)) redraw = true
+    if (sg === 3) bloomed++
+    const t = b.querySelector('.t')
+    if (t) t.dataset.t = sg === 3 ? '咲いた！' : fmt(left(p))
+    b.querySelector('.ring')?.style.setProperty('--g', g.toFixed(3))
+    b.classList.toggle('wet', (p.we || 0) > now())
+    b.setAttribute('aria-label', `${F[p.k].name}。${sg === 3 ? '咲いています。押すと収穫' : `あと${fmt(left(p))}。押すと水をあげる`}`)
+  }
+  if (redraw) return draw()
+  K.$('#cn').textContent = G.coin
+  K.$('#nb').textContent = bloomed
+  const n = Object.keys(G.dex).length
+  st.innerHTML = `ちいさな庭<small>${bloomed ? `${bloomed}つ咲いています。押して収穫` : `図鑑 ${n} / ${Object.keys(F).length}`}</small>`
+}
+function popAt(i, text) {
+  const b = bd.querySelector(`.p[data-i="${i}"]`)
+  if (!b) return
+  const r = b.getBoundingClientRect(), r0 = bd.getBoundingClientRect()
+  const e = K.h('div', { class: 'pop', style: { left: `${r.left - r0.left + r.width / 2 - 20}px`, top: `${r.top - r0.top + 6}px` } }, text)
+  bd.append(e)
+  setTimeout(() => e.remove(), 1000)
+}
+async function tap(i) {
+  const p = G.tiles[i]
+  if (!p) return plantDialog(i)
+  if (prog(p) >= 1) {
+    // 収穫
+    const f = F[p.k]
+    const gain = f.sell * (p.gold ? 3 : 1)
+    G.coin += gain
+    const d = (G.dex[p.k] ||= { n: 0, gold: false })
+    const first = d.n === 0
+    d.n++
+    if (p.gold) d.gold = true
+    G.tiles[i] = null
+    save()
+    K.sfx('start')
+    draw()
+    popAt(i, `+🌸${gain}`)
+    if (first) K.toast(`図鑑に「${f.name}」が入りました`)
+    else if (p.gold) K.toast(`金色の${f.name}！ 花びら3倍`)
+    return
+  }
+  // 水やり（5分間、2倍の速さ）
+  if ((p.we || 0) > now()) return K.toast(`あと${fmt(left(p))}。水はたっぷりあります`)
+  const t = now()
+  p.boost = (p.boost || 0) + Math.max(0, Math.min(t, p.we || 0) - (p.ws || 0))
+  p.ws = t
+  p.we = t + WATER
+  save()
+  K.sfx('ui')
+  tick()
+  popAt(i, '💧')
+  K.toast('水をあげました。5分間、2倍の速さで育ちます')
+}
+async function plantDialog(i) {
+  const body = K.h('div')
+  body.append(K.h('p', {}, `花びら ${G.coin}枚。育つ時間は、水をあげると半分になります。`))
+  const list = K.h('div', { class: 'shop' })
+  let chosen = null
+  for (const [k, f] of Object.entries(F)) {
+    const b = K.h('button', { type: 'button', disabled: G.coin < f.cost, onclick: () => { chosen = k; document.querySelector('.dlg')?.click() } })
+    b.insertAdjacentHTML('beforeend', plant(k, 3, false))
+    b.append(K.h('span', {}, K.h('b', {}, f.name), K.h('small', {}, `${fmt(f.grow)}で咲く・売ると🌸${f.sell}`)), K.h('em', {}, `🌸${f.cost}`))
+    list.append(b)
+  }
+  body.append(list)
+  // 種を選ぶと、ダイアログの外側を押したのと同じように閉じる
+  const pr = K.dialog({ title: '種をまく', body, buttons: [{ label: 'やめる', value: null }] })
+  await pr
+  if (!chosen) return
+  const f = F[chosen]
+  if (G.coin < f.cost) return
+  G.coin -= f.cost
+  G.tiles[i] = { k: chosen, t0: now(), gold: Math.random() < 0.06 }
+  save()
+  draw()
+}
+async function buyPlot(i) {
+  const cost = PLOT_COST[i]
+  if (G.coin < cost) return K.toast(`花びらが${cost - G.coin}枚たりません`)
+  const r = await K.dialog({ title: '土地を広げますか？', body: `<p>花びら${cost}枚で、花を植える場所がひとつ増えます。</p>`, buttons: [{ label: `🌸${cost}で広げる`, value: 1, primary: true }, { label: 'やめる', value: null }] })
+  if (!r) return
+  G.coin -= cost
+  G.open = Math.max(G.open, i + 1)
+  save()
+  K.sfx('start')
+  draw()
+}
+function dexDialog() {
+  const body = K.h('div', { class: 'dex' })
+  for (const [k, f] of Object.entries(F)) {
+    const d = G.dex[k]
+    const e = K.h('div', { class: d ? '' : 'no' })
+    e.insertAdjacentHTML('beforeend', plant(k, 3, !!d?.gold))
+    e.append(K.h('b', {}, d ? f.name : '？？？'), K.h('span', { class: 'dim' }, d ? `${d.n}回${d.gold ? '・金色' : ''}` : `${fmt(f.grow)}で咲く`))
+    body.append(e)
+  }
+  const n = Object.keys(G.dex).length
+  K.dialog({ title: `花の図鑑 ${n} / ${Object.keys(F).length}`, body, mood: n === Object.keys(F).length ? 'win' : null })
+}
+
+K.$('#dexb').onclick = dexDialog
+K.$('#help').onclick = () => K.help('ちいさな庭の遊び方', `<ul><li>空いた土を押すと、花びらで種を買ってまけます。</li><li>花は<b>本当の時間</b>で育ちます。アプリを閉じていても育ちます。</li><li>育っている花を押すと水をあげます。5分間、2倍の速さで育ちます。</li><li>咲いた花を押すと収穫。花びらがもらえます。たまに咲く金色の花は3倍です。</li><li>花びらで土地を広げて、図鑑の6種類を全部そろえましょう。</li></ul>`)
+
+K.peek = () => G
+load()
+if (K.cover) {
+  G = { coin: 320, open: 9, dex: {}, tiles: [] }
+  const t = now()
+  const set = [['himawari', 1], ['tulip', 1], ['asagao', 0.7], ['sakura', 1], ['tanpopo', 1], ['ajisai', 1], ['tulip', 0.35], ['asagao', 1], ['tanpopo', 0.12]]
+  G.tiles = set.map(([k, g]) => ({ k, t0: t - F[k].grow * g, gold: false }))
+  draw()
+} else {
+  draw()
+  setInterval(() => !document.hidden && tick(), 1000)
+  const bloomed = G.tiles.filter((p) => p && prog(p) >= 1).length
+  const first = !K.store.get('seen', false)
+  if (first) {
+    K.store.set('seen', true)
+    K.setup({ title: 'ちいさな庭', fields: [], note: '種をまいて、本当の時間で花を育てます。アプリを閉じていても育つので、ときどき見に来てください。', start: '庭へ' })
+  } else if (bloomed) K.toast(`おかえりなさい。${bloomed}つ咲いています`)
+}
+}
+</script>
+</body>
+</html>

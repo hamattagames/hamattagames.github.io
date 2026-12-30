@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>将棋</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--kaya:#e7bf73;--kaya2:#d9ab5a;--line:#5b3f1a;--koma:#f6e2b0;--koma2:#e8c987;--red:#b3261e}
+.sg{width:min(100cqw,calc((100cqh - 112px) / 1.1));display:grid;gap:8px}
+.bd{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));grid-template-rows:repeat(9,minmax(0,1fr));gap:1px;aspect-ratio:9/9.9;background:var(--line);border:3px solid #3e2a10;border-radius:6px;box-shadow:var(--depth);overflow:hidden}
+.c{position:relative;border:0;padding:0;background:linear-gradient(160deg,var(--kaya),var(--kaya2));cursor:pointer}
+.c:focus-visible{outline:3px solid var(--hot);outline-offset:-3px;z-index:3}
+.pc{position:absolute;inset:5% 9% 3%;display:grid;place-items:center;clip-path:polygon(50% 0,86% 13%,100% 100%,0 100%,14% 13%);background:linear-gradient(170deg,var(--koma),var(--koma2));font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP","Noto Serif CJK JP",serif;font-weight:800;color:#1b130a;font-size:min(5.2cqw,4.6cqh);line-height:1;padding-top:12%;filter:drop-shadow(0 1px 0 rgba(0,0,0,.25))}
+.pc.up{transform:rotate(180deg)}
+.pc.pr{color:var(--red)}
+.pc.ou{font-size:min(5.6cqw,5cqh)}
+.c.last{background:linear-gradient(160deg,#f4d68f,#e9c272)}
+.c.sel{background:#f0995e}
+.c.to::after{content:"";position:absolute;inset:38%;border-radius:50%;background:rgba(60,30,0,.35);z-index:2}
+.c.to.cap::after{inset:6%;background:transparent;border:3px solid rgba(160,40,0,.55);border-radius:8px}
+.c.chk{background:radial-gradient(circle,#ff5a3c 0,#ff5a3c88 40%,var(--kaya) 75%)}
+.stand{display:flex;align-items:center;gap:6px;min-height:46px;padding:4px 8px;border-radius:12px;background:#24201b;color:#efe8dc;overflow-x:auto}
+.stand .dim{color:#bfb5a5}
+.stand .lab{font-size:11px;color:#bfb5a5;font-weight:700;flex:none;width:44px;line-height:1.2}
+.stand.me{box-shadow:inset 0 0 0 2px var(--hot)}
+.hp{position:relative;flex:none;width:34px;height:38px;border:0;padding:0;background:none;cursor:pointer}
+.hp .pc{inset:0;font-size:17px;padding-top:6px}
+.hp b{position:absolute;right:-4px;bottom:-2px;min-width:16px;height:16px;border-radius:8px;background:#f5f1e8;color:#141416;font-size:11px;line-height:16px;text-align:center;padding:0 3px}
+.hp.sel .pc{background:#f0995e}
+.hp:focus-visible{outline:2px solid var(--hot);border-radius:6px}
+.cover .sg{position:absolute;left:0;top:50%;width:100cqw;transform:translateY(-50%)}.cover .stand{display:none}.cover .bd{border-radius:0;border:0}
+.cover .pc{font-size:30px}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="undo" type="button">待った</button>
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="sg">
+      <div class="stand" id="hTop"></div>
+      <div class="bd" id="bd" role="grid" aria-label="将棋盤"></div>
+      <div class="stand" id="hBot"></div>
+    </div>
+  </div>
+  <div></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script src="engine.js"></script>
+<script>
+{
+const G = window.Shogi
+const KAN = ['', '歩', '香', '桂', '銀', '金', '角', '飛', '玉', 'と', '杏', '圭', '全', '馬', '龍']
+const NAMES = ['', '歩', '香車', '桂馬', '銀', '金', '角', '飛車', '玉', 'と金', '成香', '成桂', '成銀', '馬', '龍']
+const ROW = '一二三四五六七八九'
+const sideName = (s) => (s === 0 ? '先手' : '後手')
+const sq = (i) => `${9 - (i % 9)}${ROW[(i / 9) | 0]}`
+
+const bd = K.$('#bd'), st = K.$('#st')
+const cells = []
+for (let k = 0; k < 81; k++) {
+  const c = K.h('button', { class: 'c', type: 'button', role: 'gridcell', onclick: () => tapSq(Number(c.dataset.i)) })
+  bd.append(c)
+  cells.push(c)
+}
+let S = null // { P, set, you, flip, sel:{from}|{drop}, hist, last, reps, busy, over }
+
+const human = () => S.set.mode === 'two' || S.P.turn === S.you
+function pieceHtml(p) {
+  const t = G.typeOf(p), gote = p < 0
+  const kan = t === 8 ? (gote ? '王' : '玉') : KAN[t]
+  // 盤の上側にいる側の駒は逆さに
+  return `<span class="pc${(gote ? !S.flip : S.flip) ? ' up' : ''}${t >= 9 ? ' pr' : ''}${t === 8 ? ' ou' : ''}">${kan}</span>`
+}
+function draw() {
+  const P = S.P
+  const lm = human() && !S.over ? G.legal(P) : []
+  let targets = []
+  if (S.sel) targets = lm.filter((m) => (S.sel.drop ? m.drop === S.sel.drop : m.from === S.sel.from))
+  const chk = G.inCheck(P) ? G.kingSq(P, P.turn) : -1
+  for (let k = 0; k < 81; k++) {
+    const i = S.flip ? 80 - k : k
+    const c = cells[k], p = P.b[i]
+    c.dataset.i = i
+    c.className = 'c'
+    if (S.last && (i === S.last.to || i === S.last.from)) c.classList.add('last')
+    if (S.sel && S.sel.from === i) c.classList.add('sel')
+    const t = targets.find((m) => m.to === i)
+    if (t) c.classList.add('to'), t.cap && c.classList.add('cap')
+    if (i === chk) c.classList.add('chk')
+    c.innerHTML = p ? pieceHtml(p) : ''
+    c.setAttribute('aria-label', `${sq(i)} ${p ? sideName(G.sideOf(p)) + 'の' + NAMES[G.typeOf(p)] : '空き'}${t ? '（指せる）' : ''}`)
+  }
+  // 持ち駒: 下はあなた（ふたりのときは先手）
+  const bottom = S.flip ? 1 : 0
+  drawStand(K.$('#hBot'), bottom)
+  drawStand(K.$('#hTop'), 1 - bottom)
+  K.$('#undo').disabled = !S.hist.length || S.busy
+  if (S.over) return
+  const check = chk >= 0 ? '　王手！' : ''
+  if (S.set.mode === 'two') st.innerHTML = `${sideName(P.turn)}の番${check}<small>駒をタップ → 行き先をタップ。持ち駒も打てます</small>`
+  else st.innerHTML = human() ? `あなたの番（${sideName(P.turn)}）${check}<small>駒をタップ → 行き先をタップ</small>` : `コンピュータが考えています…${check}<small>コンピュータは${sideName(P.turn)}</small>`
+}
+function drawStand(el, side) {
+  const h = S.P.hand[side]
+  el.innerHTML = ''
+  el.classList.toggle('me', S.P.turn === side && !S.over)
+  const who = S.set.mode === 'two' ? sideName(side) : side === S.you ? 'あなた' : 'あいて'
+  el.append(K.h('span', { class: 'lab' }, who, K.h('br'), '持ち駒'))
+  for (let t = 7; t >= 1; t--) {
+    if (!h[t]) continue
+    const btn = K.h('button', { class: 'hp' + (S.sel && S.sel.drop === t && S.P.turn === side ? ' sel' : ''), type: 'button', 'aria-label': `${NAMES[t]} ${h[t]}枚`, onclick: () => tapHand(side, t) })
+    btn.innerHTML = `<span class="pc${side === 1 ? (S.flip ? '' : ' up') : S.flip ? ' up' : ''}">${KAN[t]}</span>${h[t] > 1 ? `<b>${h[t]}</b>` : ''}`
+    el.append(btn)
+  }
+  if (!h.some((n) => n)) el.append(K.h('span', { class: 'dim', style: { fontSize: '12px' } }, 'なし'))
+}
+function tapHand(side, t) {
+  if (!S || S.busy || S.over || !human() || S.P.turn !== side) return
+  S.sel = S.sel && S.sel.drop === t ? null : { drop: t }
+  draw()
+}
+async function tapSq(i) {
+  if (!S || S.busy || S.over || !human()) return
+  const P = S.P, p = P.b[i]
+  if (S.sel) {
+    const ms = G.legal(P).filter((m) => m.to === i && (S.sel.drop ? m.drop === S.sel.drop : m.from === S.sel.from))
+    if (ms.length) {
+      let m = ms[0]
+      if (ms.length > 1) {
+        const r = await K.dialog({ title: '成りますか？', body: `<p>${NAMES[G.typeOf(m.piece)]}が${NAMES[G.PROMO[G.typeOf(m.piece)]]}になります。</p>`, buttons: [{ label: '成る', value: true, primary: true }, { label: '成らない', value: false }], dismiss: false })
+        m = ms.find((x) => x.promo === r) || ms[0]
+      }
+      S.sel = null
+      return play(m)
+    }
+  }
+  S.sel = p && G.sideOf(p) === P.turn && !(S.sel && S.sel.from === i) ? { from: i } : null
+  draw()
+}
+function play(m) {
+  S.hist.push({ m, last: S.last, reps: new Map(S.reps) })
+  G.make(S.P, m)
+  S.last = m
+  const k = G.key(S.P)
+  S.reps.set(k, (S.reps.get(k) || 0) + 1)
+  draw()
+  after()
+}
+async function after() {
+  const P = S.P
+  const ms = G.legal(P)
+  if (!ms.length) return finish(1 - P.turn, '詰み')
+  if ((S.reps.get(G.key(P)) || 0) >= 4) return finish(null, '千日手（同じ局面が4回）')
+  if (P.ply >= 400) return finish(null, '400手を超えたので引き分け')
+  if (!human()) {
+    S.busy = true
+    draw()
+    await K.sleep(250)
+    await K.frame()
+    const m = G.bestMove(P, S.set.level)
+    S.busy = false
+    play(m)
+  }
+}
+async function finish(win, why) {
+  S.over = true
+  draw()
+  let title
+  if (win == null) title = '引き分け'
+  else if (S.set.mode === 'two') title = `${sideName(win)}の勝ち`
+  else title = win === S.you ? 'あなたの勝ち！' : 'コンピュータの勝ち'
+  if (win != null && S.set.mode === 'cpu' && win === S.you) {
+    const w = K.store.get('wins', {})
+    w[S.set.level] = (w[S.set.level] || 0) + 1
+    K.store.set('wins', w)
+  }
+  st.innerHTML = `${title}<small>${why}・${S.P.ply}手</small>`
+  const r = await K.dialog({ end: true, title, body: `<p>${why}（${S.P.ply}手）</p>`, buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '盤を見る', value: null }] })
+  if (r) start(S.set)
+}
+function start(set) {
+  const you = set.mode === 'cpu' ? (K.youFirst(set) ? 0 : 1) : 0
+  const P = G.initial()
+  S = { P, set, you, flip: set.mode === 'cpu' && you === 1, sel: null, hist: [], last: null, reps: new Map([[G.key(P), 1]]), busy: false, over: false }
+  draw()
+  after()
+}
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved, title: first ? '将棋' : '新しく始める', fields: K.VS, note: first ? '相手の玉を詰ませたら勝ち。取った駒は自分の駒として打てます。' : null })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set)
+  else if (first) start({ mode: 'cpu', level: 2, side: 'first' })
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  S = s; draw(); after()
+}
+K.autosave(() => (S && !S.over && S.hist.length ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#undo').onclick = () => {
+  if (!S.hist.length || S.busy) return
+  const back = () => { const h = S.hist.pop(); G.unmake(S.P, h.m); S.last = h.last; S.reps = h.reps }
+  back()
+  while (S.set.mode === 'cpu' && S.P.turn !== S.you && S.hist.length) back()
+  S.over = false
+  S.sel = null
+  draw()
+  if (!human()) after()
+}
+K.$('#help').onclick = () => K.help('将棋の遊び方', `<ul>
+<li>先手（下）と後手（上）が1手ずつ指します。相手の玉を逃げられなくしたら（詰み）勝ちです。</li>
+<li>駒をタップすると、動かせるマスに点が出ます。点をタップして動かします。</li>
+<li>取った駒は「持ち駒」になり、自分の番に空いているマスへ打てます。持ち駒をタップしてから、打つマスをタップします。</li>
+<li>相手の陣地（奥の3段）に入るか、そこから出るときに「成る」ことができます。</li>
+<li>反則は最初から指せないようにしています（二歩、打ち歩詰め、行き所のない駒、王手の放置など）。</li>
+<li>同じ局面が4回出ると千日手で引き分けです。</li></ul>`)
+
+if (K.cover) {
+  start({ mode: 'two', level: 2, side: 'first' })
+  // 序盤の一場面: ▲7六歩 △3四歩 ▲2六歩 △8四歩 ▲2五歩 △8五歩 ▲7八金 △3二金 ▲2四歩 △同歩 ▲同飛 △2三歩
+  const seq = [[56, 47], [24, 33], [61, 52], [19, 28], [52, 43], [28, 37], [75, 65], [5, 15], [43, 34], [25, 34], [70, 34], [-1, 25, 1]]
+  for (const [f, t, d] of seq) {
+    const m = G.legal(S.P).find((x) => (d ? x.drop === d : x.from === f) && x.to === t && !x.promo)
+    if (m) { G.make(S.P, m); S.last = m }
+  }
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

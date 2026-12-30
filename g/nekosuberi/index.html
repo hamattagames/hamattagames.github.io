@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ねこすべり</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+/* 氷の上の部屋。ねこはスワイプした向きに、みんな一緒にすべる */
+:root{--ice:#dcecf7;--ice2:#bcd7ec;--rock:#8fa3bd;--rock2:#5f7290;--cush:#ff8fab;--cush2:#e8607f}
+.bd{position:relative;width:100%;height:100%;border-radius:20px;overflow:hidden;touch-action:none;
+  background:linear-gradient(135deg,rgba(255,255,255,.55),transparent 40%),linear-gradient(160deg,var(--ice),var(--ice2));box-shadow:var(--depth),inset 0 0 0 3px rgba(255,255,255,.5)}
+.bd::before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(70,110,150,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(70,110,150,.12) 1px,transparent 1px);background-size:calc(100% / var(--n)) calc(100% / var(--n))}
+.it{position:absolute;left:0;top:0;width:calc(100% / var(--n));height:calc(100% / var(--n));transform:translate(calc(var(--c) * 100%),calc(var(--r) * 100%))}
+.rock::before{content:"";position:absolute;inset:7%;border-radius:28%;background:radial-gradient(circle at 35% 25%,#eef4fa,var(--rock) 45%,var(--rock2));box-shadow:0 4px 0 rgba(40,55,80,.35),inset 0 -3px 0 rgba(0,0,0,.15)}
+.rock::after{content:"";position:absolute;left:18%;right:18%;top:10%;height:22%;border-radius:50% 50% 40% 40%;background:#fff;opacity:.9}
+.cush::before{content:"";position:absolute;inset:12%;border-radius:26%;background:radial-gradient(circle at 50% 45%,#ffd1dc,var(--cush) 55%,var(--cush2));box-shadow:0 3px 0 rgba(150,40,70,.25),inset 0 0 0 2px rgba(255,255,255,.35)}
+.cush::after{content:"";position:absolute;left:44%;top:41%;width:12%;height:12%;border-radius:50%;background:#c94a6b;box-shadow:0 0 0 2px rgba(255,255,255,.4)}
+.cat{z-index:2;transition:transform .24s cubic-bezier(.35,.75,.3,1)}
+.cat i{position:absolute;inset:12%;border-radius:50% 50% 46% 46%;background:var(--fur);box-shadow:inset 0 -5px 0 rgba(0,0,0,.12),0 4px 8px rgba(30,40,70,.28)}
+.cat i::before,.cat i::after{content:"";position:absolute;top:-10%;width:30%;height:34%;background:var(--fur);border-radius:12% 70% 8% 70%}
+.cat i::before{left:6%;transform:rotate(-8deg)}
+.cat i::after{right:6%;transform:scaleX(-1) rotate(-8deg)}
+.cat b{position:absolute;left:24%;right:24%;top:46%;height:12%;display:flex;justify-content:space-between}
+.cat b::before,.cat b::after{content:"";width:22%;height:100%;border-radius:50%;background:#22252e}
+.cat s{position:absolute;left:44%;top:60%;width:12%;height:7%;border-radius:0 0 50% 50%;background:#e88a9a}
+.cat.happy b::before,.cat.happy b::after{height:45%;border-radius:0 0 50% 50% / 0 0 100% 100%;background:none;border:2px solid #22252e;border-top:0}
+.cat.on i{animation:purr 1.4s ease-in-out infinite}
+.cat.bump i{animation:bump .22s ease}
+@keyframes purr{50%{transform:scale(1.04,.97)}}
+@keyframes bump{40%{transform:scale(1.12,.9)}}
+.heart{position:absolute;z-index:3;font-size:18px;pointer-events:none;animation:heart 1s ease-out forwards}
+@keyframes heart{to{transform:translateY(-36px);opacity:0}}
+.stars{letter-spacing:4px;color:#ffc83d;text-shadow:0 2px 10px rgba(255,180,40,.5)}
+.cover .bd{border-radius:0;box-shadow:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="undo" type="button">戻す</button>
+      <button class="b" id="reset" type="button">やり直し</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage" id="stage"><div class="sq"><div class="bd" id="bd" role="img" aria-label="ねこすべりの部屋"></div></div></div>
+  <div class="foot chips"><span class="chip">手数 <b id="mv">0</b></span><span class="chip">最少 <b id="par">-</b></span><span class="chip stars" id="sr" aria-label="このステージの記録"></span></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const bd = K.$('#bd'), st = K.$('#st')
+const FURS = ['#f4a259', '#3a3d48', '#f3efe6', '#9aa0ad']
+const DIRS = { up: [-1, 0], down: [1, 0], left: [0, -1], right: [0, 1] }
+let S = null
+
+/** 決まった順の乱数（ステージごとに同じ部屋になる） */
+const rng = (seed) => () => {
+  seed = (seed + 0x6d2b79f5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+
+/** 全部のねこを、ある向きにすべらせる。ねこの位置の配列を返す（並び順はそのまま） */
+function slide(n, walls, cats, [dr, dc]) {
+  const order = cats.map((p, i) => i).sort((a, b) => {
+    const ra = (cats[a] / n) | 0, rb = (cats[b] / n) | 0, ca = cats[a] % n, cb = cats[b] % n
+    return dr ? (dr > 0 ? rb - ra : ra - rb) : dc > 0 ? cb - ca : ca - cb
+  })
+  const out = cats.slice()
+  const taken = new Set()
+  for (const i of order) {
+    let r = (cats[i] / n) | 0, c = cats[i] % n
+    for (;;) {
+      const nr = r + dr, nc = c + dc
+      if (nr < 0 || nr >= n || nc < 0 || nc >= n) break
+      const k = nr * n + nc
+      if (walls.has(k) || taken.has(k)) break
+      r = nr
+      c = nc
+    }
+    out[i] = r * n + c
+    taken.add(out[i])
+  }
+  return out
+}
+const key = (cats) => cats.slice().sort((a, b) => a - b).join(',')
+
+/** ステージを作る。はじめの位置から最短で par 手かかる並びを、ざぶとんの場所にする */
+function makeStage(no) {
+  const n = no < 3 ? 5 : no < 9 ? 6 : 7
+  const k = no < 2 ? 2 : no < 12 ? 3 : 4
+  const [lo, hi] = no < 2 ? [2, 3] : no < 5 ? [3, 5] : no < 10 ? [4, 7] : no < 18 ? [6, 9] : [7, 12]
+  const R = rng(no * 7919 + 17)
+  for (let tries = 0; tries < 400; tries++) {
+    const walls = new Set()
+    const nw = Math.round(n * n * (0.1 + R() * 0.08))
+    while (walls.size < nw) walls.add((R() * n * n) | 0)
+    const free = [...Array(n * n).keys()].filter((i) => !walls.has(i))
+    if (free.length < k + 4) continue
+    const cats = []
+    while (cats.length < k) {
+      const p = free[(R() * free.length) | 0]
+      if (!cats.includes(p)) cats.push(p)
+    }
+    // 幅優先でたどる
+    const seen = new Map([[key(cats), 0]])
+    let layer = [cats]
+    let far = []
+    for (let d = 1; d <= hi && layer.length; d++) {
+      const next = []
+      for (const cs of layer) for (const v of Object.values(DIRS)) {
+        const ns = slide(n, walls, cs, v)
+        const kk = key(ns)
+        if (seen.has(kk)) continue
+        seen.set(kk, d)
+        next.push(ns)
+      }
+      layer = next
+      if (d >= lo && next.length) far = next.map((s) => [s, d])
+    }
+    if (!far.length) continue
+    // はじめにねこがいる場所に、ざぶとんは置かない
+    const ok = far.filter(([s]) => s.every((p) => !cats.includes(p)))
+    if (!ok.length) continue
+    const [goal, par] = ok[(R() * ok.length) | 0]
+    return { n, walls, start: cats, goal: new Set(goal), par }
+  }
+  return makeStage(no + 1000)
+}
+
+function cell(cls, p, n) {
+  return K.h('div', { class: `it ${cls}`, style: { '--r': String((p / n) | 0), '--c': String(p % n) } })
+}
+function draw() {
+  const { n } = S.lv
+  bd.style.setProperty('--n', n)
+  bd.replaceChildren()
+  for (const w of S.lv.walls) bd.append(cell('rock', w, n))
+  for (const g of S.lv.goal) bd.append(cell('cush', g, n))
+  S.els = S.cats.map((p, i) => {
+    const e = cell('cat', p, n)
+    e.style.setProperty('--fur', FURS[i % FURS.length])
+    e.append(K.h('i'), K.h('b'), K.h('s'))
+    bd.append(e)
+    return e
+  })
+  place()
+}
+function place() {
+  const { n, goal } = S.lv
+  S.cats.forEach((p, i) => {
+    const e = S.els[i]
+    e.style.setProperty('--r', String((p / n) | 0))
+    e.style.setProperty('--c', String(p % n))
+    e.classList.toggle('on', goal.has(p))
+  })
+  K.$('#mv').textContent = S.moves
+  K.$('#par').textContent = S.lv.par
+  K.$('#undo').disabled = !S.hist.length
+  const best = K.store.get('stars', {})[S.no]
+  K.$('#sr').textContent = best ? '★'.repeat(best) + '☆'.repeat(3 - best) : '☆☆☆'
+  st.innerHTML = `ステージ ${S.no + 1}<small>${S.done ? 'クリア！' : `${S.cats.length}匹のねこを、ざぶとんへ`}</small>`
+}
+async function move(dir) {
+  if (!S || S.done || document.querySelector('.dlg')) return
+  const ns = slide(S.lv.n, S.lv.walls, S.cats, DIRS[dir])
+  if (ns.every((p, i) => p === S.cats[i])) {
+    S.els.forEach((e) => { e.classList.remove('bump'); void e.offsetWidth; e.classList.add('bump') })
+    return
+  }
+  S.hist.push(S.cats)
+  S.cats = ns
+  S.moves++
+  place()
+  if (ns.every((p) => S.lv.goal.has(p))) {
+    S.done = true
+    await K.sleep(280)
+    S.els.forEach((e) => {
+      e.classList.add('happy')
+      const h = K.h('div', { class: 'heart' }, '♥')
+      h.style.left = `calc(${e.style.getPropertyValue('--c')} * 100% / ${S.lv.n} + 4%)`
+      h.style.top = `calc(${e.style.getPropertyValue('--r')} * 100% / ${S.lv.n})`
+      h.style.color = '#ff6f91'
+      bd.append(h)
+    })
+    place()
+    await K.sleep(650)
+    const stars = S.moves <= S.lv.par ? 3 : S.moves <= S.lv.par + 3 ? 2 : 1
+    const all = K.store.get('stars', {})
+    all[S.no] = Math.max(all[S.no] || 0, stars)
+    K.store.set('stars', all)
+    K.store.set('stage', Math.max(K.store.get('stage', 0), S.no + 1))
+    const r = await K.dialog({
+      end: true,
+      title: `ステージ ${S.no + 1} クリア！`,
+      big: K.h('span', { class: 'stars' }, '★'.repeat(stars) + '☆'.repeat(3 - stars)),
+      body: `<p>${S.moves}手（最少は${S.lv.par}手）。${stars === 3 ? 'いちばん少ない手でそろえました！' : 'もっと少ない手でもそろえられます。'}</p>`,
+      buttons: [{ label: '次のステージ', value: 'next', primary: true }, { label: 'もう一度', value: 'again' }],
+    })
+    if (r === 'next') start(S.no + 1)
+    else if (r === 'again') start(S.no)
+  }
+}
+function start(no) {
+  const lv = makeStage(no)
+  S = { no, lv, cats: lv.start.slice(), hist: [], moves: 0, done: false }
+  K.store.set('cur', no)
+  draw()
+}
+
+K.swipe(K.$('#stage'), move)
+K.$('#undo').onclick = () => {
+  if (!S || !S.hist.length || S.done) return
+  S.cats = S.hist.pop()
+  S.moves--
+  place()
+}
+K.$('#reset').onclick = () => S && start(S.no)
+K.$('#help').onclick = () => K.help('ねこすべりの遊び方', `<ul><li>画面をスワイプすると、<b>全部のねこが同じ向きに</b>すべります（矢印キーでも動かせます）。</li><li>氷の上なので、岩や壁、ほかのねこにぶつかるまで止まりません。</li><li>全部のねこが、ピンクのざぶとんに乗ったらクリア。どのねこがどのざぶとんでもかまいません。</li><li>「最少」は、いちばん少ない手数です。最少でそろえると★3つ。</li></ul>`)
+
+async function boot() {
+  const cur = K.store.get('cur', 0)
+  const top = K.store.get('stage', 0)
+  const s = await K.setup({
+    title: 'ねこすべり',
+    note: 'スワイプすると、全部のねこが同じ向きにすべります。みんなをざぶとんに乗せたらクリア。',
+    fields: cur > 0 || top > 0 ? [{ key: 'from', label: 'どこから', choices: [['cont', `ステージ ${Math.max(cur, 0) + 1}`], ['top', `いちばん先（${top + 1}）`], ['one', 'ステージ 1']], def: 'cont' }] : [],
+  })
+  if (!s) return start(cur)
+  start(s.from === 'top' ? top : s.from === 'one' ? 0 : cur)
+}
+if (K.cover) {
+  start(8)
+  S.cats = slide(S.lv.n, S.lv.walls, S.cats, DIRS.down)
+  place()
+} else boot()
+}
+</script>
+</body>
+</html>

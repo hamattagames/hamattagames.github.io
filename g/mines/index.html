@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>地雷さがし</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--tile:#323849;--tile2:#262b39;--open:#13161e;--n1:#6fb3ff;--n2:#7bd88f;--n3:#ff7b72;--n4:#c39bff;--n5:#ffb86b;--n6:#5ee6d3;--n7:#f2efe8;--n8:#a6a4ad}
+.bd{display:grid;gap:3px;width:min(100cqw,calc(100cqh * var(--cw) / var(--ch)));aspect-ratio:var(--cw)/var(--ch);touch-action:manipulation;-webkit-touch-callout:none}
+.c{position:relative;border:0;padding:0;border-radius:5px;background:linear-gradient(160deg,var(--tile),var(--tile2));box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 2px 0 rgba(0,0,0,.35);cursor:pointer;font-weight:800;font-size:min(calc(100cqw / var(--cw) * .55),20px);display:grid;place-items:center;color:var(--ink);font-variant-numeric:tabular-nums}
+.c:focus-visible{outline:2px solid var(--hot);outline-offset:1px;z-index:2}
+.c.o{background:var(--open);box-shadow:none;cursor:default}
+.c.o.pop{animation:op .18s ease}
+@keyframes op{from{transform:scale(.85);opacity:.4}}
+.c svg{width:62%;height:62%}
+.c.boom{background:#d23a2c}.c.mn{background:#3a2626}
+.c.bad{background:#4a2b2b}
+.n1{color:var(--n1)}.n2{color:var(--n2)}.n3{color:var(--n3)}.n4{color:var(--n4)}.n5{color:var(--n5)}.n6{color:var(--n6)}.n7{color:var(--n7)}.n8{color:var(--n8)}
+.mode{display:flex;gap:4px;padding:4px;border-radius:999px;background:var(--panel)}
+.mode button{min-height:40px;padding:0 16px;border:0;border-radius:999px;background:none;color:var(--dim);font-weight:700;cursor:pointer;display:flex;gap:6px;align-items:center}
+.mode button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.mode svg{width:16px;height:16px}
+.foot{align-items:center}
+.cover .bd{position:absolute;left:0;top:50%;transform:translateY(-50%);width:100cqw;padding:10px}
+.cover body{background:#0b0d12}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="bd" id="bd" role="grid" aria-label="地雷さがしの盤"></div></div>
+  <div class="foot">
+    <div class="mode" role="group" aria-label="タップしたときの動き">
+      <button type="button" id="mOpen" aria-pressed="true">開く</button>
+      <button type="button" id="mFlag" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2v16" stroke="currentColor" stroke-width="2"/><path d="M6 3h9l-2.5 3.5L15 10H6z" fill="#ff5d4a"/></svg>旗を立てる</button>
+    </div>
+  </div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const LV = { 1: { w: 9, h: 9, m: 10, n: 'かんたん' }, 2: { w: 10, h: 14, m: 24, n: 'ふつう' }, 3: { w: 12, h: 20, m: 45, n: 'むずかしい' }, 9: { w: 16, h: 10, m: 26, n: '' } }
+const FLAG = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2v16" stroke="#f2efe8" stroke-width="2"/><path d="M6 3h9l-2.5 3.5L15 10H6z" fill="#ff5d4a"/></svg>'
+const MINE = '<svg viewBox="0 0 20 20" aria-hidden="true"><g stroke="#f2efe8" stroke-width="2"><path d="M10 1v18M1 10h18M3.6 3.6l12.8 12.8M16.4 3.6L3.6 16.4"/></g><circle cx="10" cy="10" r="5.6" fill="#f2efe8"/><circle cx="8" cy="8" r="1.6" fill="#13161e"/></svg>'
+const bd = K.$('#bd'), st = K.$('#st')
+let S = null, flagMode = false, timer = 0
+
+function nbrs(i) {
+  const { w, h } = S, r0 = (i / w) | 0, c0 = i % w, out = []
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    if (!dr && !dc) continue
+    const r = r0 + dr, c = c0 + dc
+    if (r >= 0 && r < h && c >= 0 && c < w) out.push(r * w + c)
+  }
+  return out
+}
+function layMines(safe) {
+  const avoid = new Set([safe, ...nbrs(safe)])
+  const pool = []
+  for (let i = 0; i < S.w * S.h; i++) if (!avoid.has(i)) pool.push(i)
+  K.shuffle(pool)
+  for (const i of pool.slice(0, S.m)) S.mine[i] = 1
+  for (let i = 0; i < S.w * S.h; i++) S.num[i] = nbrs(i).reduce((n, j) => n + S.mine[j], 0)
+  S.started = performance.now()
+  timer = setInterval(drawStatus, 500)
+}
+function open(i, pops) {
+  // まわりに地雷のないマスは、つながる範囲をまとめて開く
+  const stack = [i]
+  while (stack.length) {
+    const j = stack.pop()
+    if (S.open[j] || S.flag[j]) continue
+    S.open[j] = 1
+    S.left--
+    pops.add(j)
+    if (!S.mine[j] && S.num[j] === 0) for (const k of nbrs(j)) if (!S.open[k]) stack.push(k)
+  }
+}
+function act(i, asFlag) {
+  if (!S || S.over) return
+  if (asFlag) {
+    if (S.open[i]) return
+    S.flag[i] ^= 1
+    if (navigator.vibrate) navigator.vibrate(12)
+    draw()
+    return
+  }
+  if (S.flag[i]) return
+  if (!S.started) layMines(i)
+  const pops = new Set()
+  if (S.open[i]) {
+    // 数字のマス: 旗の数が合っていれば、まわりをまとめて開く
+    const ns = nbrs(i)
+    if (S.num[i] && ns.filter((k) => S.flag[k]).length === S.num[i]) for (const k of ns) if (!S.open[k] && !S.flag[k]) { if (S.mine[k]) return lose(k); open(k, pops) }
+  } else {
+    if (S.mine[i]) return lose(i)
+    open(i, pops)
+  }
+  draw(pops)
+  if (S.left === 0) win()
+}
+function cellFor(i) { return bd.children[i] }
+function draw(pops = new Set()) {
+  for (let i = 0; i < S.w * S.h; i++) {
+    const c = cellFor(i)
+    let cls = 'c', html = '', label
+    if (S.open[i] || (S.over && S.boom >= 0 && S.mine[i] && !S.flag[i])) {
+      cls += ' o'
+      if (S.mine[i]) { html = MINE; label = '地雷'; cls += i === S.boom ? ' boom' : ' mn' }
+      else if (S.num[i]) { html = S.num[i]; cls += ' n' + S.num[i]; label = `まわりに${S.num[i]}個` }
+      else label = '空き'
+      if (pops.has(i)) cls += ' pop'
+    } else if (S.flag[i]) {
+      html = FLAG
+      label = '旗'
+      if (S.over && !S.mine[i]) cls += ' bad'
+    } else label = 'まだ開いていない'
+    if (c.className !== cls) c.className = cls
+    if (c.dataset.h !== String(html)) { c.innerHTML = html; c.dataset.h = String(html) }
+    c.setAttribute('aria-label', label)
+  }
+  drawStatus()
+}
+function elapsed() { return S.started ? ((S.ended || performance.now()) - S.started) / 1000 : 0 }
+function drawStatus() {
+  if (!S) return
+  const flags = S.flag.reduce((a, b) => a + b, 0)
+  if (S.over) return
+  st.innerHTML = `残りの地雷 ${S.m - flags}　⏱ ${K.clock(elapsed())}<small>${LV[S.lv].n}・${flagMode ? '旗を立てるモード' : '長押しで旗'}</small>`
+}
+async function lose(i) {
+  S.over = true
+  S.boom = i
+  S.ended = performance.now()
+  clearInterval(timer)
+  draw()
+  if (navigator.vibrate) navigator.vibrate([30, 40, 30])
+  st.innerHTML = `ドカン！<small>${K.clock(elapsed())}</small>`
+  await K.sleep(900)
+  const r = await K.dialog({ end: true, title: '地雷を踏みました', body: '<p>もう一度やってみましょう。最初の1マスは必ず安全です。</p>', buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '盤を見る', value: null }] })
+  if (r) start(S.lv)
+}
+async function win() {
+  S.over = true
+  S.ended = performance.now()
+  clearInterval(timer)
+  for (let i = 0; i < S.w * S.h; i++) if (S.mine[i]) S.flag[i] = 1
+  draw()
+  const t = Math.round(elapsed())
+  const rec = K.best('time' + S.lv, t, (a, b) => a < b)
+  st.innerHTML = `クリア！<small>${K.clock(t)}</small>`
+  const r = await K.dialog({ end: true, title: 'クリア！', big: K.clock(t), body: `<p>${LV[S.lv].n}${rec.isNew && rec.prev != null ? '・自己ベスト更新！' : `・いちばん速い記録 ${K.clock(rec.best)}`}</p>`, buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '盤を見る', value: null }] })
+  if (r) start(S.lv)
+}
+function start(lv) {
+  clearInterval(timer)
+  const { w, h, m } = LV[lv]
+  S = { lv, w, h, m, mine: new Array(w * h).fill(0), num: new Array(w * h).fill(0), open: new Array(w * h).fill(0), flag: new Array(w * h).fill(0), left: w * h - m, started: 0, ended: 0, over: false, boom: -1 }
+  bd.style.setProperty('--cw', w)
+  bd.style.setProperty('--ch', h)
+  bd.style.gridTemplateColumns = `repeat(${w},minmax(0,1fr))`
+  bd.style.gridTemplateRows = `repeat(${h},minmax(0,1fr))`
+  bd.innerHTML = ''
+  for (let i = 0; i < w * h; i++) {
+    const c = K.h('button', { class: 'c', type: 'button', role: 'gridcell' })
+    let t = 0, long = false
+    c.addEventListener('pointerdown', () => { long = false; clearTimeout(t); t = setTimeout(() => { long = true; act(i, true) }, 380) })
+    c.addEventListener('pointerup', () => clearTimeout(t))
+    c.addEventListener('pointerleave', () => clearTimeout(t))
+    c.addEventListener('click', () => { if (long) return; act(i, flagMode) })
+    c.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!long) act(i, true) })
+    bd.append(c)
+  }
+  draw()
+}
+function setMode(f) {
+  flagMode = f
+  K.$('#mOpen').setAttribute('aria-pressed', String(!f))
+  K.$('#mFlag').setAttribute('aria-pressed', String(f))
+  drawStatus()
+}
+K.$('#mOpen').onclick = () => setMode(false)
+K.$('#mFlag').onclick = () => setMode(true)
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved, title: first ? '地雷さがし' : '新しく始める', fields: [{ key: 'lv', label: 'むずかしさ', choices: [[1, 'かんたん'], [2, 'ふつう'], [3, 'むずかしい']], def: 1 }], note: first ? '地雷のないマスを全部開けたらクリア。数字は、まわり8マスにある地雷の数です。' : null })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set.lv)
+  else if (first) start(1)
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  start(s.lv); S = s; if (S.started) { S.started = performance.now() - (s._el || 0); clearInterval(timer); timer = setInterval(drawStatus, 500) }; draw(); drawStatus()
+}
+K.autosave(() => (S && !S.over && S.started ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#help').onclick = () => K.help('地雷さがしの遊び方', `<ul>
+<li>マスをタップして開きます。地雷のないマスを全部開けたらクリアです。</li>
+<li>開いたマスの数字は、まわり8マスにある地雷の数です。</li>
+<li>地雷だと思うマスには旗を立てます。長押し（パソコンは右クリック）か、下の「旗を立てる」に切りかえてタップします。</li>
+<li>数字のマスをタップすると、旗の数が数字と同じときに、まわりの残りをまとめて開けます。</li>
+<li>最初に開くマスとそのまわりには、地雷はありません。</li></ul>`)
+
+if (K.cover) {
+  start(9)
+  layMines(88)
+  clearInterval(timer)
+  const pops = new Set()
+  open(88, pops)
+  for (let i = 0; i < 160; i++) if (S.mine[i] && nbrs(i).some((j) => S.open[j]) && i % 2 === 0) S.flag[i] = 1
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

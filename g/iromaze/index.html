@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>いろまぜ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+/* 絵の具を一滴ずつ落として、お手本のいろを作る */
+.bd{position:relative;width:100%;height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:4%;padding:5% 5% 6%;border-radius:26px;
+  background:linear-gradient(160deg,#fbf7ef,#efe6d6);box-shadow:var(--depth),inset 0 0 0 1px rgba(0,0,0,.05);color:#2a2620}
+.dishes{display:grid;grid-template-columns:1fr 1fr;gap:6%;align-items:center;min-height:0}
+.dish{position:relative;display:grid;justify-items:center;gap:6px;min-height:0}
+.dish .c{width:min(100%,30cqh);aspect-ratio:1;border-radius:50%;background:var(--col);box-shadow:inset 0 -8px 16px rgba(0,0,0,.15),inset 0 6px 12px rgba(255,255,255,.35),0 0 0 6px #fff,0 0 0 7px rgba(0,0,0,.06),0 10px 24px rgba(60,40,20,.2);transition:background .45s ease}
+.dish .c.swirl{animation:swirl .6s ease}
+@keyframes swirl{30%{transform:scale(1.06) rotate(-8deg)}}
+.dish small{font-size:12px;font-weight:700;color:#7a7064}
+.dish b{font-size:15px}
+.meter{display:grid;gap:6px}
+.meter .bar{height:10px;border-radius:5px;background:rgba(0,0,0,.08);overflow:hidden}
+.meter .bar i{display:block;height:100%;width:var(--p);border-radius:5px;background:linear-gradient(90deg,#ff8a5c,#ffc83d,#7bd88f);transition:width .4s ease}
+.meter span{display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:#7a7064}
+.meter span b{color:#2a2620;font-size:14px}
+.pots{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3%}
+.pot{position:relative;display:grid;justify-items:center;gap:4px;border:0;background:none;padding:0;cursor:pointer;color:#2a2620;font-weight:700;font-size:12px}
+.pot i{width:100%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 38% 32%,rgba(255,255,255,.65),transparent 30%),var(--col);box-shadow:inset 0 -5px 0 rgba(0,0,0,.18),0 0 0 4px #fff,0 6px 12px rgba(60,40,20,.22);transition:transform .15s}
+.pot:active i{transform:scale(.88)}
+.pot em{position:absolute;right:-2px;top:-4px;min-width:22px;height:22px;border-radius:11px;padding:0 5px;background:#2a2620;color:#fff;font-style:normal;font-size:12px;line-height:22px;text-align:center;opacity:0;transform:scale(.6);transition:opacity .2s,transform .2s}
+.pot em.on{opacity:1;transform:none}
+.drop{position:absolute;width:16px;height:20px;border-radius:50% 50% 50% 50% / 60% 60% 40% 40%;background:var(--col);pointer-events:none;z-index:5;animation:drop .45s cubic-bezier(.5,0,.8,.4) forwards}
+@keyframes drop{to{transform:translate(var(--dx),var(--dy)) scale(.6);opacity:.2}}
+.ok .dish.mine .c{box-shadow:inset 0 -8px 16px rgba(0,0,0,.15),inset 0 6px 12px rgba(255,255,255,.35),0 0 0 6px #fff,0 0 0 9px #7bd88f,0 10px 24px rgba(60,40,20,.2)}
+.stars{letter-spacing:4px;color:#ffc83d;text-shadow:0 2px 10px rgba(255,180,40,.5)}
+.cover .bd{border-radius:0;box-shadow:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="undo" type="button">戻す</button>
+      <button class="b" id="empty" type="button">空ける</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="bd" id="bd">
+    <div class="dishes">
+      <div class="dish"><small>お手本</small><div class="c" id="tg"></div><b id="tn"></b></div>
+      <div class="dish mine"><small>いまのいろ</small><div class="c" id="mc"></div><b id="mn">まだ空っぽ</b></div>
+    </div>
+    <div class="meter" aria-live="polite"><span><span>どれくらい近い？</span><b id="pc">0%</b></span><div class="bar"><i id="bar"></i></div></div>
+    <div class="pots" id="pots" role="group" aria-label="絵の具"></div>
+  </div></div></div>
+  <div class="foot chips"><span class="chip">しずく <b id="dr">0</b></span><span class="chip">最少 <b id="mn2">-</b></span><span class="chip stars" id="sr"></span></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const st = K.$('#st'), bd = K.$('#bd')
+/** 絵の具（光の跳ね返り方 0〜1）。混ぜるときは、重さをつけた幾何平均（絵の具らしく暗くなる） */
+const PAINTS = [
+  { k: 'r', name: '赤', rgb: [0.92, 0.1, 0.12] },
+  { k: 'y', name: '黄', rgb: [1, 0.86, 0.06] },
+  { k: 'b', name: '青', rgb: [0.06, 0.32, 0.86] },
+  { k: 'w', name: '白', rgb: [1, 1, 1] },
+  { k: 'k', name: '黒', rgb: [0.08, 0.08, 0.09] },
+]
+/** 和の色（近いいろの名前に使う） */
+const WAIRO = [['紅', '#d7003a'], ['茜色', '#b7282e'], ['朱色', '#eb6101'], ['柿色', '#ed6d3d'], ['橙色', '#ee7800'], ['山吹色', '#f8b500'], ['蒲公英色', '#ffd900'], ['菜の花色', '#ffec47'], ['鶸色', '#d7cf3a'], ['若草色', '#c3d825'], ['萌黄', '#aacf53'], ['黄緑', '#b8d200'], ['苔色', '#69821b'], ['鶯色', '#928c36'], ['抹茶色', '#c5c56a'], ['若竹色', '#68be8d'], ['青竹色', '#7ebea5'], ['常盤色', '#007b43'], ['深緑', '#00552e'], ['浅葱色', '#00a3af'], ['納戸色', '#008899'], ['水色', '#bce2e8'], ['空色', '#a0d8ef'], ['勿忘草色', '#89c3eb'], ['露草色', '#38a1db'], ['縹色', '#2792c3'], ['群青色', '#4c6cb3'], ['瑠璃色', '#1e50a2'], ['藍色', '#165e83'], ['紺色', '#223a70'], ['藤色', '#bbbcde'], ['紫苑色', '#867ba9'], ['菫色', '#7058a3'], ['桔梗色', '#5654a2'], ['江戸紫', '#745399'], ['葡萄色', '#522f60'], ['牡丹色', '#e7609e'], ['桃色', '#f09199'], ['鴇色', '#f4b3c2'], ['薄紅', '#f0908d'], ['珊瑚色', '#f5b1aa'], ['桜色', '#fdeff2'], ['小豆色', '#96514d'], ['海老茶', '#6c2c2f'], ['煉瓦色', '#b55233'], ['鳶色', '#95483f'], ['栗色', '#762f07'], ['焦茶', '#6f4b3e'], ['黄土色', '#c39143'], ['生成り色', '#fbfaf5'], ['鈍色', '#727171'], ['鼠色', '#949495'], ['墨色', '#595857'], ['漆黒', '#0d0015']]
+let S = null
+
+const rng = (seed) => () => {
+  seed = (seed + 0x6d2b79f5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+/** 数え方（{r:2,y:1}）から色を作る */
+function mix(cnt) {
+  const tot = PAINTS.reduce((s, p) => s + (cnt[p.k] || 0), 0)
+  if (!tot) return null
+  return [0, 1, 2].map((ch) => Math.exp(PAINTS.reduce((s, p) => s + ((cnt[p.k] || 0) / tot) * Math.log(p.rgb[ch]), 0)))
+}
+const hex = (c) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('')
+const fromHex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+/** 色の差（Lab の距離） */
+function lab(c) {
+  const lin = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  const x = (lin[0] * 0.4124 + lin[1] * 0.3576 + lin[2] * 0.1805) / 0.95047
+  const y = lin[0] * 0.2126 + lin[1] * 0.7152 + lin[2] * 0.0722
+  const z = (lin[0] * 0.0193 + lin[1] * 0.1192 + lin[2] * 0.9505) / 1.08883
+  const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (841 / 108) * t + 4 / 29)
+  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))]
+}
+const dE = (a, b) => { const p = lab(a), q = lab(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) }
+const nameOf = (c) => WAIRO.reduce((best, [n, h]) => { const d = dE(c, fromHex(h)); return d < best[1] ? [n, d] : best }, ['', 1e9])[0]
+const gcd = (a, b) => (b ? gcd(b, a % b) : a)
+
+/** はじめの8つは、混ぜ方を覚える順に */
+const FIRST = [{ y: 1, b: 1 }, { r: 1, y: 1 }, { r: 1, b: 1 }, { b: 1, w: 1 }, { r: 1, w: 1 }, { y: 2, b: 1 }, { r: 2, y: 1 }, { b: 2, w: 1 }]
+const made = []
+const ckey = (c) => Object.keys(c).sort().map((k) => k + c[k]).join('')
+/** お手本を作る（数え方は約分しておく。最少のしずくの数＝合計）。最近と同じ・似たいろは出さない */
+function makeStage(no) {
+  while (made.length <= no) {
+    const i = made.length
+    if (i < FIRST.length) {
+      const cnt = FIRST[i], col = mix(cnt)
+      made.push({ cnt, col, name: nameOf(col), min: Object.values(cnt).reduce((a, b) => a + b, 0) })
+      continue
+    }
+    const R = rng(i * 6151 + 29)
+    const [k, mx, pool] = i < 14 ? [2 + (i % 2), 3, 'rybwk'] : [3 + (i % 3 === 0 ? 1 : 0), 4, 'rybwk']
+    const recent = made.slice(-6)
+    for (let tries = 0; ; tries++) {
+      const keys = pool.split('').sort(() => R() - 0.5).slice(0, k)
+      const cnt = {}
+      for (const p of keys) cnt[p] = 1 + ((R() * mx) | 0)
+      if (keys.includes('k') && cnt.k > 1) cnt.k = 1
+      const g = Object.values(cnt).reduce(gcd)
+      for (const p in cnt) cnt[p] /= g
+      const col = mix(cnt)
+      const L = lab(col)[0]
+      if (L < 18 || L > 94) continue
+      if (tries < 200 && recent.some((m) => ckey(m.cnt) === ckey(cnt) || dE(m.col, col) < 10)) continue
+      made.push({ cnt, col, name: nameOf(col), min: Object.values(cnt).reduce((a, b) => a + b, 0) })
+      break
+    }
+  }
+  return made[no]
+}
+
+function draw(swirl) {
+  const lv = S.lv
+  K.$('#tg').style.setProperty('--col', hex(lv.col))
+  K.$('#tn').textContent = `「${lv.name}」に近いいろ`
+  const col = mix(S.cnt)
+  const mc = K.$('#mc')
+  mc.style.setProperty('--col', col ? hex(col) : '#fff')
+  if (swirl) { mc.classList.remove('swirl'); void mc.offsetWidth; mc.classList.add('swirl') }
+  K.$('#mn').textContent = col ? `「${nameOf(col)}」に近い` : 'まだ空っぽ'
+  const d = col ? dE(col, lv.col) : 100
+  const p = col ? Math.max(0, Math.round(100 - d * 1.6)) : 0
+  K.$('#pc').textContent = `${p}%`
+  K.$('#bar').style.setProperty('--p', `${p}%`)
+  const tot = Object.values(S.cnt).reduce((a, b) => a + b, 0)
+  for (const b of K.$('#pots').children) {
+    const n = S.cnt[b.dataset.k] || 0
+    const em = b.querySelector('em')
+    em.textContent = n
+    em.classList.toggle('on', n > 0)
+  }
+  K.$('#dr').textContent = S.used
+  K.$('#mn2').textContent = lv.min
+  K.$('#undo').disabled = !S.hist.length || S.done
+  K.$('#empty').disabled = !tot || S.done
+  const best = K.store.get('stars', {})[S.no]
+  K.$('#sr').textContent = best ? '★'.repeat(best) + '☆'.repeat(3 - best) : '☆☆☆'
+  bd.classList.toggle('ok', S.done)
+  st.innerHTML = `ステージ ${S.no + 1}<small>${S.done ? 'できました！' : 'しずくを落として、お手本のいろに'}</small>`
+}
+/** 割合が同じなら同じいろ */
+const same = (a, b) => {
+  const ks = PAINTS.map((p) => p.k)
+  const ta = ks.reduce((s, k) => s + (a[k] || 0), 0), tb = ks.reduce((s, k) => s + (b[k] || 0), 0)
+  return ta > 0 && ks.every((k) => (a[k] || 0) * tb === (b[k] || 0) * ta)
+}
+function add(k, btn) {
+  if (!S || S.done) return
+  const tot = Object.values(S.cnt).reduce((a, b) => a + b, 0)
+  if (tot >= 16) return K.toast('お皿がいっぱいです。「空ける」か「戻す」で減らせます')
+  // しずくが落ちる
+  const p = PAINTS.find((x) => x.k === k)
+  const r1 = btn.getBoundingClientRect(), r2 = K.$('#mc').getBoundingClientRect(), r0 = bd.getBoundingClientRect()
+  const dropEl = K.h('i', { class: 'drop', style: { '--col': hex(p.rgb), left: `${r1.left - r0.left + r1.width / 2 - 8}px`, top: `${r1.top - r0.top}px`, '--dx': `${r2.left + r2.width / 2 - r1.left - r1.width / 2}px`, '--dy': `${r2.top + r2.height / 2 - r1.top}px` } })
+  bd.append(dropEl)
+  setTimeout(() => dropEl.remove(), 460)
+  S.hist.push({ ...S.cnt })
+  S.cnt[k] = (S.cnt[k] || 0) + 1
+  S.used++
+  setTimeout(() => {
+    draw(true)
+    if (same(S.cnt, S.lv.cnt)) win()
+  }, 380)
+}
+async function win() {
+  S.done = true
+  draw()
+  const stars = S.used <= S.lv.min ? 3 : S.used <= S.lv.min + 3 ? 2 : 1
+  const all = K.store.get('stars', {})
+  all[S.no] = Math.max(all[S.no] || 0, stars)
+  K.store.set('stars', all)
+  K.store.set('stage', Math.max(K.store.get('stage', 0), S.no + 1))
+  const recipe = PAINTS.filter((p) => S.lv.cnt[p.k]).map((p) => `${p.name} ${S.lv.cnt[p.k]}`).join('・')
+  await K.sleep(700)
+  const r = await K.dialog({
+    end: true,
+    title: `ステージ ${S.no + 1} クリア！`,
+    big: K.h('span', { class: 'stars' }, '★'.repeat(stars) + '☆'.repeat(3 - stars)),
+    body: `<p>「${S.lv.name}」に近いいろができました。いちばん少ない混ぜ方は ${recipe}（${S.lv.min}しずく）。あなたは ${S.used}しずく使いました。</p>`,
+    buttons: [{ label: '次のいろ', value: 'next', primary: true }, { label: 'もう一度', value: 'again' }],
+  })
+  if (r === 'next') start(S.no + 1)
+  else if (r === 'again') start(S.no)
+}
+function start(no) {
+  S = { no, lv: makeStage(no), cnt: {}, hist: [], used: 0, done: false }
+  K.store.set('cur', no)
+  draw()
+}
+
+for (const p of PAINTS) {
+  const b = K.h('button', { class: 'pot', type: 'button', 'data-k': p.k, 'aria-label': `${p.name}を1しずく`, style: { '--col': hex(p.rgb) }, onclick: () => add(p.k, b) }, K.h('i'), K.h('em'), p.name)
+  K.$('#pots').append(b)
+}
+K.$('#undo').onclick = () => { if (S?.hist.length && !S.done) { S.cnt = S.hist.pop(); draw(true) } }
+K.$('#empty').onclick = () => { if (S && !S.done) { S.hist.push({ ...S.cnt }); S.cnt = {}; draw(true) } }
+K.$('#help').onclick = () => K.help('いろまぜの遊び方', `<ul><li>下の絵の具を押すと、右のお皿に1しずく落ちます。</li><li>混ぜたいろが、左の「お手本」と同じになったらクリア。しずくの<b>割合</b>が合えば同じいろになります（黄2・青1 と 黄4・青2 は同じ）。</li><li>黄と青で緑、赤と黄で橙。白を入れると明るく、黒を入れると暗くなります。</li><li>「どれくらい近い？」が手がかり。落としたしずくの合計が「最少」と同じなら★3つ。</li></ul>`)
+
+async function boot() {
+  const cur = K.store.get('cur', 0)
+  const top = K.store.get('stage', 0)
+  const s = await K.setup({
+    title: 'いろまぜ',
+    note: '絵の具を1しずくずつ落として、お手本と同じいろを作ります。お手本には、近い和の色の名前がついています。',
+    fields: cur > 0 || top > 0 ? [{ key: 'from', label: 'どこから', choices: [['cont', `ステージ ${cur + 1}`], ['top', `いちばん先（${top + 1}）`], ['one', 'ステージ 1']], def: 'cont' }] : [],
+  })
+  if (!s) return start(cur)
+  start(s.from === 'top' ? top : s.from === 'one' ? 0 : cur)
+}
+K.peek = () => S
+if (K.cover) {
+  start(5)
+  const ks = Object.keys(S.lv.cnt)
+  S.cnt = { [ks[0]]: S.lv.cnt[ks[0]] }
+  draw()
+} else boot()
+}
+</script>
+</body>
+</html>

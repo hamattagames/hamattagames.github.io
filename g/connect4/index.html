@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>四目並べ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--frame:#2457c5;--frame2:#1b45a3;--p1:#ff5d4a;--p2:#ffd23f}
+.wrapb{width:min(100cqw,calc(100cqh * 7 / 6.6));aspect-ratio:7/6.6;display:grid;grid-template-rows:.6fr 6fr}
+.cols{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.cols button{border:0;background:none;cursor:pointer;position:relative;border-radius:10px}
+.cols button::after{content:"";position:absolute;left:50%;top:50%;width:46%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;opacity:0;transition:opacity .15s}
+.cols.p1 button::after{background:var(--p1)}.cols.p2 button::after{background:var(--p2)}
+.cols button:hover::after,.cols button:focus-visible::after{opacity:.55}
+.cols button:focus-visible{outline:2px solid var(--ink)}
+.bd{position:relative;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:repeat(6,minmax(0,1fr));padding:2%;gap:2%;background:linear-gradient(170deg,var(--frame),var(--frame2));border-radius:16px;box-shadow:var(--depth)}
+.h{position:relative;border-radius:50%;background:#0f1730;box-shadow:inset 0 3px 6px rgba(0,0,0,.6);overflow:hidden;cursor:pointer}
+.h i{position:absolute;inset:0;border-radius:50%}
+.h i.p1{background:radial-gradient(circle at 35% 30%,#ff8a7a,var(--p1) 60%,#c83a2a)}
+.h i.p2{background:radial-gradient(circle at 35% 30%,#ffe88a,var(--p2) 60%,#d9a400)}
+.h i.drop{animation:drop .38s cubic-bezier(.4,0,.8,1)}
+@keyframes drop{from{transform:translateY(var(--from))}}
+.h.win i{box-shadow:inset 0 0 0 4px #fff}
+.h.last i::after{content:"";position:absolute;inset:38%;border-radius:50%;background:rgba(255,255,255,.65)}
+.cover body{background:radial-gradient(circle at 50% 40%,#2b3d6b,#0f0f11 75%)}.cover .wrapb{position:absolute;left:50%;top:4%;height:96cqh;width:auto;transform:translateX(-50%);grid-template-rows:0 1fr}.cover .cols{visibility:hidden}.cover .bd{border-radius:16px 16px 0 0}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="undo" type="button">待った</button>
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="wrapb"><div class="cols" id="cols"></div><div class="bd" id="bd" aria-label="四目並べの盤"></div></div></div>
+  <div class="foot chips"><span class="chip" id="c1"><span class="dot" style="background:var(--p1)"></span><span id="n1">赤</span></span><span class="chip" id="c2"><span class="dot" style="background:var(--p2)"></span><span id="n2">黄</span></span></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const W = 7, H = 6
+const name = (p) => (p === 1 ? '赤' : '黄')
+const cols = K.$('#cols'), bd = K.$('#bd'), st = K.$('#st')
+for (let c = 0; c < W; c++) cols.append(K.h('button', { type: 'button', 'aria-label': `${c + 1}列目に落とす`, onclick: () => tap(c) }))
+const holes = []
+for (let i = 0; i < W * H; i++) {
+  const h = K.h('div', { class: 'h', onclick: () => tap(i % W) })
+  bd.append(h)
+  holes.push(h)
+}
+// 盤: b[r*W+c]、r=0 が一番上
+const dropRow = (b, c) => { for (let r = H - 1; r >= 0; r--) if (!b[r * W + c]) return r; return -1 }
+function lineAt(b, i) {
+  const p = b[i], r0 = (i / W) | 0, c0 = i % W
+  for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+    const line = [i]
+    for (const s of [1, -1]) {
+      let r = r0 + dr * s, c = c0 + dc * s
+      while (r >= 0 && r < H && c >= 0 && c < W && b[r * W + c] === p) { line.push(r * W + c); r += dr * s; c += dc * s }
+    }
+    if (line.length >= 4) return line
+  }
+  return null
+}
+// ── コンピュータ（先読み＋並びの数え上げ） ──
+const WINDOWS = []
+for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+  const w = []
+  for (let k = 0; k < 4; k++) { const rr = r + dr * k, cc = c + dc * k; if (rr < 0 || rr >= H || cc < 0 || cc >= W) break; w.push(rr * W + cc) }
+  if (w.length === 4) WINDOWS.push(w)
+}
+function heur(b, p) {
+  let s = 0
+  for (const w of WINDOWS) {
+    let mine = 0, theirs = 0
+    for (const i of w) if (b[i] === p) mine++; else if (b[i]) theirs++
+    if (mine && theirs) continue
+    if (mine) s += mine === 3 ? 50 : mine === 2 ? 6 : 1
+    if (theirs) s -= theirs === 3 ? 60 : theirs === 2 ? 6 : 1
+  }
+  for (let r = 0; r < H; r++) { if (b[r * W + 3] === p) s += 4; else if (b[r * W + 3]) s -= 4 }
+  return s
+}
+const ORDER = [3, 2, 4, 1, 5, 0, 6]
+function negamax(b, p, d, a, beta, filled) {
+  if (filled === W * H) return 0
+  for (const c of ORDER) { const r = dropRow(b, c); if (r < 0) continue; const i = r * W + c; b[i] = p; const w = lineAt(b, i); b[i] = 0; if (w) return 10000 + d }
+  if (d === 0) return heur(b, p)
+  for (const c of ORDER) {
+    const r = dropRow(b, c)
+    if (r < 0) continue
+    const i = r * W + c
+    b[i] = p
+    const v = -negamax(b, 3 - p, d - 1, -beta, -a, filled + 1)
+    b[i] = 0
+    if (v > a) a = v
+    if (a >= beta) break
+  }
+  return a
+}
+function cpuMove(b, p, level) {
+  const depth = level === 1 ? 1 : level === 2 ? 4 : 8
+  const noise = level === 1 ? 40 : level === 2 ? 4 : 0
+  const filled = b.filter(Boolean).length
+  let best = -1, bv = -Infinity
+  for (const c of ORDER) {
+    const r = dropRow(b, c)
+    if (r < 0) continue
+    const i = r * W + c
+    b[i] = p
+    const v = lineAt(b, i) ? 1e6 : -negamax(b, 3 - p, depth - 1, -Infinity, -(bv - noise), filled + 1) + Math.random() * noise
+    b[i] = 0
+    if (v > bv) { bv = v; best = c }
+  }
+  return best
+}
+
+let S = null
+const human = () => S.set.mode === 'two' || S.turn === S.you
+function draw(dropped = -1) {
+  for (let i = 0; i < W * H; i++) {
+    const h = holes[i], p = S.b[i]
+    let d = h.firstChild
+    if (p && !d) {
+      d = K.h('i', { class: 'p' + p })
+      if (i === dropped) {
+        d.classList.add('drop')
+        d.style.setProperty('--from', `-${((i / W) | 0) * 110 + 140}%`)
+      }
+      h.append(d)
+    } else if (!p && d) d.remove()
+    h.classList.toggle('win', !!S.win && S.win.includes(i))
+    h.classList.toggle('last', i === S.last && !S.win)
+  }
+  cols.className = 'cols ' + (S.over || !human() ? '' : 'p' + S.turn)
+  K.$('#c1').classList.toggle('on', S.turn === 1 && !S.over)
+  K.$('#c2').classList.toggle('on', S.turn === 2 && !S.over)
+  if (S.set.mode === 'cpu') { K.$('#n1').textContent = S.you === 1 ? 'あなた' : 'CPU'; K.$('#n2').textContent = S.you === 2 ? 'あなた' : 'CPU' }
+  else { K.$('#n1').textContent = '赤'; K.$('#n2').textContent = '黄' }
+  K.$('#undo').disabled = !S.hist.length || S.busy
+  if (S.over) return
+  if (S.set.mode === 'two') st.innerHTML = `${name(S.turn)}の番<small>落とす列をタップ</small>`
+  else st.innerHTML = human() ? `あなたの番（${name(S.turn)}）<small>落とす列をタップ</small>` : `コンピュータが考えています…<small>コンピュータは${name(S.turn)}</small>`
+}
+function tap(c) {
+  if (!S || S.busy || S.over || !human()) return
+  if (dropRow(S.b, c) < 0) return K.toast('この列はいっぱいです')
+  put(c)
+}
+function put(c) {
+  const r = dropRow(S.b, c), i = r * W + c
+  S.b[i] = S.turn
+  S.hist.push(i)
+  S.last = i
+  const w = lineAt(S.b, i)
+  if (w) { S.win = w; S.over = true; draw(i); return end(S.turn) }
+  if (S.hist.length === W * H) { S.over = true; draw(i); return end(0) }
+  S.turn = 3 - S.turn
+  draw(i)
+  next()
+}
+async function next() {
+  if (human()) return
+  S.busy = true
+  draw()
+  await K.sleep(450)
+  await K.frame()
+  const c = cpuMove(S.b, S.turn, S.set.level)
+  S.busy = false
+  put(c)
+}
+async function end(win) {
+  const title = !win ? '引き分け' : S.set.mode === 'two' ? `${name(win)}の勝ち` : win === S.you ? 'あなたの勝ち！' : 'コンピュータの勝ち'
+  st.innerHTML = `${title}<small>${S.hist.length}手</small>`
+  await K.sleep(800)
+  const r = await K.dialog({ end: true, title, body: win ? '<p>4つそろいました。</p>' : '<p>盤がいっぱいになりました。</p>', buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '盤を見る', value: null }] })
+  if (r) start(S.set)
+}
+function start(set) {
+  S = { b: new Array(W * H).fill(0), turn: 1, set, you: set.mode === 'cpu' ? (K.youFirst(set) ? 1 : 2) : 1, hist: [], last: -1, busy: false, over: false, win: null }
+  draw()
+  next()
+}
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved, title: first ? '四目並べ' : '新しく始める', fields: K.VS, note: first ? '上からコマを落として、たて・よこ・ななめに4つそろえたら勝ち。赤が先です。' : null })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set)
+  else if (first) start({ mode: 'cpu', level: 2, side: 'first' })
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  S = s; draw(); next()
+}
+K.autosave(() => (S && !S.over && S.hist.length ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#undo').onclick = () => {
+  if (!S.hist.length || S.busy) return
+  const back = () => { S.b[S.hist.pop()] = 0; S.turn = S.hist.length % 2 ? 2 : 1 }
+  back()
+  if (S.set.mode === 'cpu' && S.turn !== S.you && S.hist.length) back()
+  S.last = S.hist.length ? S.hist[S.hist.length - 1] : -1
+  S.over = false
+  S.win = null
+  draw()
+  next()
+}
+K.$('#help').onclick = () => K.help('四目並べの遊び方', `<ul>
+<li>7列×6段の盤に、上からコマを落とします。コマは一番下の空いているところまで落ちます。</li>
+<li>たて・よこ・ななめのどれかに、自分のコマを4つ並べたら勝ちです。</li>
+<li>盤がいっぱいになったら引き分けです。</li>
+<li>まん中の列を取ると、並べられる形が多くなります。</li></ul>`)
+addEventListener('keydown', (e) => { if (/^[1-7]$/.test(e.key)) tap(+e.key - 1) })
+
+if (K.cover) {
+  start({ mode: 'two', level: 2, side: 'first' })
+  for (const c of [3, 3, 2, 4, 4, 2, 5, 1, 2, 3, 4, 4, 5, 5, 1, 3, 2, 6, 0, 3]) { const r = dropRow(S.b, c); S.b[r * W + c] = S.turn; S.turn = 3 - S.turn }
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

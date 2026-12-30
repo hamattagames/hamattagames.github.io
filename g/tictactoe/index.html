@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>三目並べ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--o:#ff7347;--x:#5fb4ff;--paper:#1a1a20}
+.bd{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:3%;width:100%;height:100%;padding:3%;background:#2a2a33;border-radius:22px;box-shadow:var(--depth)}
+.c{border:0;padding:0;border-radius:16px;background:var(--paper);cursor:pointer;display:grid;place-items:center;transition:background .2s}
+.c:hover{background:#202028}
+.c:focus-visible{outline:3px solid var(--ink);outline-offset:-3px}
+.c svg{width:70%;height:70%;overflow:visible}
+.c .o{fill:none;stroke:var(--o);stroke-width:11;stroke-linecap:round;stroke-dasharray:252;stroke-dashoffset:252;animation:dr .35s ease forwards}
+.c .x{fill:none;stroke:var(--x);stroke-width:11;stroke-linecap:round;stroke-dasharray:110;stroke-dashoffset:110;animation:dr .22s ease forwards}
+.c .x+.x{animation-delay:.16s}
+@keyframes dr{to{stroke-dashoffset:0}}
+.c.win{background:#33332e}
+.c.win svg{animation:bump .5s ease}
+@keyframes bump{50%{transform:scale(1.12)}}
+.tally{display:flex;gap:8px}
+.tally .chip{flex-direction:column;gap:0;padding:6px 14px;border-radius:12px;min-width:76px;align-items:center}
+.tally small{font-size:11px;color:var(--dim)}
+.tally b{font-size:20px}
+.cover .sq{left:50%;width:90cqh;transform:translate(-50%,-50%)}
+.cover body{background:radial-gradient(circle at 50% 40%,#2b2b38,#0f0f11 80%)}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="new" type="button">設定</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="bd" id="bd" role="grid" aria-label="三目並べの盤"></div></div></div>
+  <div class="foot tally"><span class="chip"><small id="la">あなた</small><b id="ta">0</b></span><span class="chip"><small>引き分け</small><b id="td">0</b></span><span class="chip"><small id="lb">CPU</small><b id="tb">0</b></span></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]]
+const O = 1, X = 2
+const MARK = { 1: '<svg viewBox="0 0 100 100"><circle class="o" cx="50" cy="50" r="40"/></svg>', 2: '<svg viewBox="0 0 100 100"><path class="x" d="M14 14L86 86"/><path class="x" d="M86 14L14 86"/></svg>' }
+const bd = K.$('#bd'), st = K.$('#st')
+const cells = []
+for (let i = 0; i < 9; i++) { const c = K.h('button', { class: 'c', type: 'button', role: 'gridcell', 'aria-label': `${i + 1}番のマス`, onclick: () => tap(i) }); bd.append(c); cells.push(c) }
+const winner = (b) => { for (const l of LINES) if (b[l[0]] && b[l[0]] === b[l[1]] && b[l[1]] === b[l[2]]) return l; return null }
+function minimax(b, p, me) {
+  const w = winner(b)
+  if (w) return b[w[0]] === me ? 10 : -10
+  if (b.every(Boolean)) return 0
+  let best = p === me ? -Infinity : Infinity
+  for (let i = 0; i < 9; i++) {
+    if (b[i]) continue
+    b[i] = p
+    const v = minimax(b, 3 - p, me) * 0.9
+    b[i] = 0
+    best = p === me ? Math.max(best, v) : Math.min(best, v)
+  }
+  return best
+}
+function cpuMove(b, p, level) {
+  const empty = [...Array(9).keys()].filter((i) => !b[i])
+  const mistake = level === 1 ? 0.6 : level === 2 ? 0.2 : 0
+  if (Math.random() < mistake) return empty[K.rand(empty.length)]
+  let best = [], bv = -Infinity
+  for (const i of empty) {
+    b[i] = p
+    const v = minimax(b, 3 - p, p)
+    b[i] = 0
+    if (v > bv + 1e-9) { bv = v; best = [i] } else if (Math.abs(v - bv) < 1e-9) best.push(i)
+  }
+  return best[K.rand(best.length)]
+}
+let S = null, set = null, tally = { a: 0, d: 0, b: 0 }, round = 0
+const human = () => set.mode === 'two' || S.turn === S.you
+const sym = (p) => (p === O ? '○' : '×')
+function draw() {
+  for (let i = 0; i < 9; i++) {
+    const c = cells[i]
+    if (S.b[i] && !c.firstChild) c.innerHTML = MARK[S.b[i]]
+    if (!S.b[i]) c.innerHTML = ''
+    c.classList.toggle('win', !!S.win && S.win.includes(i))
+    c.setAttribute('aria-label', `${i + 1}番のマス ${S.b[i] ? sym(S.b[i]) : '空き'}`)
+  }
+  K.$('#ta').textContent = tally.a; K.$('#td').textContent = tally.d; K.$('#tb').textContent = tally.b
+  K.$('#la').textContent = set.mode === 'two' ? '○' : 'あなた'
+  K.$('#lb').textContent = set.mode === 'two' ? '×' : 'CPU'
+  if (S.over) return
+  st.innerHTML = set.mode === 'two' ? `${sym(S.turn)}の番<small>3つ並べたら勝ち</small>` : human() ? `あなたの番（${sym(S.turn)}）<small>空いているマスをタップ</small>` : `コンピュータの番…<small>コンピュータは${sym(S.turn)}</small>`
+}
+function tap(i) {
+  if (S && S.over && S.ready) return start()
+  if (!S || S.over || S.busy || !human() || S.b[i]) return
+  put(i)
+}
+async function put(i) {
+  S.b[i] = S.turn
+  S.win = winner(S.b)
+  if (S.win || S.b.every(Boolean)) {
+    S.over = true
+    const w = S.win ? S.turn : 0
+    if (!w) tally.d++
+    else if (set.mode === 'two' ? w === O : w === S.you) tally.a++
+    else tally.b++
+    draw()
+    st.innerHTML = !w ? '引き分け<small>タップで次のゲーム</small>' : set.mode === 'two' ? `${sym(w)}の勝ち！<small>タップで次のゲーム</small>` : w === S.you ? 'あなたの勝ち！<small>タップで次のゲーム</small>' : 'コンピュータの勝ち<small>タップで次のゲーム</small>'
+    await K.sleep(400)
+    S.ready = true
+    return
+  }
+  S.turn = 3 - S.turn
+  draw()
+  if (!human()) {
+    S.busy = true
+    draw()
+    await K.sleep(420)
+    S.busy = false
+    put(cpuMove(S.b, S.turn, set.level))
+  }
+}
+function start() {
+  // 先手は毎回交代（おまかせのとき）。○が先手
+  round++
+  const youFirst = set.side === 'random' ? round % 2 === 1 : set.side !== 'second'
+  S = { b: new Array(9).fill(0), turn: O, you: youFirst ? O : X, over: false, busy: false, win: null }
+  for (const c of cells) c.innerHTML = ''
+  draw()
+  if (!human()) { S.busy = true; setTimeout(() => { S.busy = false; put(cpuMove(S.b, S.turn, set.level)) }, 450) }
+}
+async function newGame(first) {
+  const s = await K.setup({ title: first ? '三目並べ' : '設定', fields: K.VS.map((f) => f.key === 'side' ? { ...f, choices: [['first', '○（先手）'], ['second', '×（後手）'], ['random', '交代で']] } : f), note: first ? '○と×を交互に書いて、たて・よこ・ななめに3つ並べたら勝ち。' : null })
+  if (s) { set = s; tally = { a: 0, d: 0, b: 0 }; round = 0; start() }
+  else if (first) { set = { mode: 'cpu', level: 2, side: 'first' }; start() }
+}
+K.$('#new').onclick = () => newGame(false)
+K.$('#help').onclick = () => K.help('三目並べの遊び方', `<ul><li>○と×が交互に、空いているマスに書きます。○が先です。</li><li>たて・よこ・ななめのどれかに、自分の印を3つ並べたら勝ち。</li><li>全部のマスが埋まったら引き分けです。</li><li>コンピュータの「つよい」は、絶対に負けない打ち方をします。引き分けにできたら上出来です。</li></ul>`)
+if (K.cover) {
+  set = { mode: 'two', level: 3, side: 'first' }
+  start()
+  for (const [i, p] of [[4, O], [0, X], [2, O], [6, X], [3, O], [5, X], [8, O]]) S.b[i] = p
+  S.over = true
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

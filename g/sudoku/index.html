@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ナンプレ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--paper:#f7f3ea;--ink3:#1d1b18;--mine:#2f6fe0;--sel:#ffd59e;--same:#ffe8c7;--rel:#efe8da;--bad:#d93025}
+.bd{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));grid-template-rows:repeat(9,minmax(0,1fr));width:100%;height:100%;background:var(--paper);border:3px solid var(--ink3);border-radius:8px;overflow:hidden;box-shadow:var(--depth)}
+.c{position:relative;border:0;padding:0;background:transparent;border-right:1px solid #cfc6b4;border-bottom:1px solid #cfc6b4;color:var(--mine);font-size:min(6.2cqw,6.2cqh);font-weight:600;cursor:pointer;display:grid;place-items:center;font-variant-numeric:tabular-nums}
+.c:nth-child(9n){border-right:0}
+.c:nth-child(9n+3),.c:nth-child(9n+6){border-right:2px solid var(--ink3)}
+.c:nth-child(n+19):nth-child(-n+27),.c:nth-child(n+46):nth-child(-n+54){border-bottom:2px solid var(--ink3)}
+.c:nth-child(n+73){border-bottom:0}
+.c.g{color:var(--ink3);font-weight:800}
+.c.rel{background:var(--rel)}
+.c.same{background:var(--same)}
+.c.sel{background:var(--sel)}
+.c.bad{color:var(--bad)}
+.c.flash{animation:fl .5s ease}
+@keyframes fl{50%{background:#bfe8c9}}
+.c:focus-visible{outline:2px solid var(--hot);outline-offset:-2px}
+.memo{position:absolute;inset:6%;display:grid;grid-template-columns:repeat(3,1fr);font-size:min(2.1cqw,2.1cqh);color:#7a7160;font-weight:600;line-height:1}
+.memo span{display:grid;place-items:center}
+.pad{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:5px;width:100%}
+.pad button{min-height:46px;border:0;border-radius:12px;background:var(--panel);color:var(--ink);font-size:21px;font-weight:700;cursor:pointer;position:relative}
+.pad button:active{transform:scale(.95)}
+.pad button[disabled]{opacity:.25}
+.pad button small{position:absolute;right:4px;bottom:2px;font-size:9px;color:var(--dim);font-weight:600}
+.tools{display:flex;gap:6px;justify-content:center;width:100%}
+.tools .b{flex:1}
+.tools .b[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.foot{flex-direction:column;gap:8px}
+.cover .bd{border-radius:0;border:0}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="bd" id="bd" role="grid" aria-label="ナンプレの盤"></div></div></div>
+  <div class="foot">
+    <div class="tools">
+      <button class="b" id="undo" type="button">戻す</button>
+      <button class="b" id="erase" type="button">消す</button>
+      <button class="b" id="memo" type="button" aria-pressed="false">メモ</button>
+      <button class="b" id="hint" type="button">ヒント</button>
+    </div>
+    <div class="pad" id="pad"></div>
+  </div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+// ── 問題づくり（ビット演算の解き方で、答えが1つだけの問題を作る） ──
+const ROW = (i) => (i / 9) | 0, COL = (i) => i % 9, BOX = (i) => ((ROW(i) / 3) | 0) * 3 + ((COL(i) / 3) | 0)
+const PEERS = []
+for (let i = 0; i < 81; i++) {
+  const s = new Set()
+  for (let j = 0; j < 81; j++) if (j !== i && (ROW(j) === ROW(i) || COL(j) === COL(i) || BOX(j) === BOX(i))) s.add(j)
+  PEERS.push([...s])
+}
+const popc = (x) => { let n = 0; while (x) { x &= x - 1; n++ } return n }
+/** 解の数を limit まで数える。grid は 0=空き */
+function countSolutions(grid, limit = 2) {
+  const g = grid.slice()
+  const rows = new Array(9).fill(0), cols = new Array(9).fill(0), boxes = new Array(9).fill(0)
+  for (let i = 0; i < 81; i++) if (g[i]) { const b = 1 << g[i]; rows[ROW(i)] |= b; cols[COL(i)] |= b; boxes[BOX(i)] |= b }
+  let n = 0
+  const rec = () => {
+    let best = -1, bm = 0, bc = 10
+    for (let i = 0; i < 81; i++) {
+      if (g[i]) continue
+      const m = ~(rows[ROW(i)] | cols[COL(i)] | boxes[BOX(i)]) & 0x3fe
+      const c = popc(m)
+      if (c < bc) { bc = c; best = i; bm = m; if (c <= 1) break }
+    }
+    if (best < 0) { n++; return n >= limit }
+    if (!bc) return false
+    for (let v = 1; v <= 9; v++) {
+      if (!(bm & (1 << v))) continue
+      const b = 1 << v
+      g[best] = v; rows[ROW(best)] |= b; cols[COL(best)] |= b; boxes[BOX(best)] |= b
+      if (rec()) return true
+      g[best] = 0; rows[ROW(best)] &= ~b; cols[COL(best)] &= ~b; boxes[BOX(best)] &= ~b
+    }
+    return false
+  }
+  rec()
+  return n
+}
+function fullGrid() {
+  const g = new Array(81).fill(0)
+  const fill = (i) => {
+    if (i === 81) return true
+    for (const v of K.shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9])) {
+      if (PEERS[i].some((j) => g[j] === v)) continue
+      g[i] = v
+      if (fill(i + 1)) return true
+    }
+    g[i] = 0
+    return false
+  }
+  fill(0)
+  return g
+}
+const TARGET = { 1: 40, 2: 32, 3: 26 }
+function makePuzzle(lv) {
+  let bestP = null, bestN = 99
+  const deadline = performance.now() + 1500
+  for (let tries = 0; tries < 6 && (bestN > TARGET[lv] || !bestP); tries++) {
+    const sol = fullGrid(), p = sol.slice()
+    let clues = 81
+    for (const i of K.shuffle([...Array(81).keys()])) {
+      if (clues <= TARGET[lv] || performance.now() > deadline) break
+      const keep = p[i]
+      p[i] = 0
+      if (countSolutions(p) !== 1) p[i] = keep
+      else clues--
+    }
+    if (clues < bestN) { bestN = clues; bestP = { p, sol } }
+    if (performance.now() > deadline) break
+  }
+  return bestP
+}
+
+// ── 画面 ──
+const LVN = { 1: 'かんたん', 2: 'ふつう', 3: 'むずかしい' }
+const bd = K.$('#bd'), st = K.$('#st'), pad = K.$('#pad')
+const cells = []
+for (let i = 0; i < 81; i++) {
+  const c = K.h('button', { class: 'c', type: 'button', role: 'gridcell', onclick: () => { S.sel = i; draw() } })
+  bd.append(c)
+  cells.push(c)
+}
+for (let v = 1; v <= 9; v++) pad.append(K.h('button', { type: 'button', 'data-v': v, 'aria-label': `${v}を入れる`, onclick: () => input(v) }, String(v), K.h('small')))
+let S = null, memoMode = false, timer = 0
+
+function draw(flash = []) {
+  const sel = S.sel, sv = sel >= 0 ? S.cur[sel] : 0
+  for (let i = 0; i < 81; i++) {
+    const c = cells[i], v = S.cur[i]
+    let cls = 'c'
+    if (S.given[i]) cls += ' g'
+    if (sel >= 0 && i !== sel && (ROW(i) === ROW(sel) || COL(i) === COL(sel) || BOX(i) === BOX(sel))) cls += ' rel'
+    if (sv && v === sv && i !== sel) cls += ' same'
+    if (i === sel) cls += ' sel'
+    if (v && !S.given[i] && S.check && v !== S.sol[i]) cls += ' bad'
+    if (flash.includes(i)) cls += ' flash'
+    c.className = cls
+    if (v) c.textContent = v
+    else if (S.memo[i]) c.innerHTML = `<span class="memo">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => `<span>${S.memo[i] & (1 << d) ? d : ''}</span>`).join('')}</span>`
+    else c.textContent = ''
+    c.setAttribute('aria-label', `${ROW(i) + 1}行${COL(i) + 1}列 ${v || '空き'}`)
+  }
+  // 使い切った数字は押せなくする
+  const cnt = new Array(10).fill(0)
+  for (const v of S.cur) if (v) cnt[v]++
+  for (const b of pad.children) { const v = +b.dataset.v; b.disabled = cnt[v] >= 9 && !S.over; b.querySelector('small').textContent = 9 - cnt[v] > 0 ? 9 - cnt[v] : '' }
+  K.$('#undo').disabled = !S.hist.length
+  drawStatus()
+}
+const elapsed = () => ((S.ended || performance.now()) - S.started) / 1000
+function drawStatus() {
+  if (!S || S.over) return
+  st.innerHTML = `${LVN[S.lv]}　⏱ ${K.clock(elapsed())}<small>まちがい ${S.miss}回${memoMode ? '・メモを書くモード' : ''}</small>`
+}
+function input(v) {
+  if (!S || S.over || S.sel < 0 || S.given[S.sel]) return
+  const i = S.sel
+  S.hist.push({ i, v: S.cur[i], m: S.memo[i] })
+  if (memoMode) {
+    if (S.cur[i]) return
+    S.memo[i] ^= 1 << v
+    return draw()
+  }
+  S.cur[i] = S.cur[i] === v ? 0 : v
+  S.memo[i] = 0
+  if (S.cur[i]) {
+    if (S.cur[i] !== S.sol[i]) { S.miss++; if (navigator.vibrate) navigator.vibrate(25) }
+    else for (const j of PEERS[i]) S.memo[j] &= ~(1 << v) // まわりのメモから消す
+  }
+  const flash = []
+  if (S.cur[i] === S.sol[i]) {
+    // 行・列・ブロックがそろったら光らせる
+    for (const f of [ROW, COL, BOX]) {
+      const grp = [...Array(81).keys()].filter((j) => f(j) === f(i))
+      if (grp.every((j) => S.cur[j] === S.sol[j])) flash.push(...grp)
+    }
+  }
+  draw(flash)
+  if (S.cur.every((x, j) => x === S.sol[j])) win()
+}
+async function win() {
+  S.over = true
+  S.ended = performance.now()
+  clearInterval(timer)
+  const t = Math.round(elapsed())
+  const rec = K.best('time' + S.lv, t, (a, b) => a < b)
+  st.innerHTML = `完成！<small>${K.clock(t)}</small>`
+  draw([...Array(81).keys()])
+  await K.sleep(600)
+  const r = await K.dialog({ end: true, title: '完成！', big: K.clock(t), body: `<p>${LVN[S.lv]}・まちがい ${S.miss}回・ヒント ${S.hints}回<br>${rec.isNew && rec.prev != null ? '自己ベスト更新！' : `いちばん速い記録 ${K.clock(rec.best)}`}</p>`, buttons: [{ label: '次の問題', value: 1, primary: true }, { label: '盤を見る', value: null }] })
+  if (r) start(S.lv, S.check)
+}
+async function start(lv, check) {
+  clearInterval(timer)
+  st.innerHTML = '問題を作っています…'
+  await K.frame()
+  const { p, sol } = makePuzzle(lv)
+  S = { lv, check, sol, given: p.map((v) => v > 0), cur: p.slice(), memo: new Array(81).fill(0), sel: -1, hist: [], miss: 0, hints: 0, started: performance.now(), ended: 0, over: false }
+  K.store.set('game', null)
+  timer = setInterval(drawStatus, 1000)
+  draw()
+}
+async function newGame(first) {
+  const set = await K.setup({
+    title: first ? 'ナンプレ' : '新しい問題',
+    fields: [
+      { key: 'lv', label: 'むずかしさ', choices: [[1, 'かんたん'], [2, 'ふつう'], [3, 'むずかしい']], def: 1 },
+      { key: 'check', label: 'まちがいを', choices: [[true, 'すぐ知らせる'], [false, '知らせない']], def: true },
+    ],
+    note: first ? 'たて・よこ・3×3のブロックのどれにも、1〜9が1つずつ入るように数字を埋めます。' : null,
+  })
+  if (set) start(set.lv, set.check)
+  else if (first) start(1, true)
+}
+K.$('#new').onclick = () => newGame(false)
+K.$('#erase').onclick = () => {
+  if (!S || S.over || S.sel < 0 || S.given[S.sel]) return
+  S.hist.push({ i: S.sel, v: S.cur[S.sel], m: S.memo[S.sel] })
+  S.cur[S.sel] = 0
+  S.memo[S.sel] = 0
+  draw()
+}
+K.$('#undo').onclick = () => {
+  if (!S || S.over || !S.hist.length) return
+  const h = S.hist.pop()
+  S.cur[h.i] = h.v
+  S.memo[h.i] = h.m
+  S.sel = h.i
+  draw()
+}
+K.$('#memo').onclick = () => { memoMode = !memoMode; K.$('#memo').setAttribute('aria-pressed', String(memoMode)); drawStatus() }
+K.$('#hint').onclick = () => {
+  if (!S || S.over) return
+  let i = S.sel >= 0 && !S.given[S.sel] && S.cur[S.sel] !== S.sol[S.sel] ? S.sel : -1
+  if (i < 0) {
+    const empty = [...Array(81).keys()].filter((j) => S.cur[j] !== S.sol[j])
+    if (!empty.length) return
+    // 候補がいちばん少ないマスを教える
+    i = empty[0]
+  }
+  S.hist.push({ i, v: S.cur[i], m: S.memo[i] })
+  S.sel = i
+  S.hints++
+  S.cur[i] = 0
+  memoMode = false
+  K.$('#memo').setAttribute('aria-pressed', 'false')
+  input(S.sol[i])
+  S.hist.pop()
+}
+addEventListener('keydown', (e) => {
+  if (!S || K.$('.dlg')) return
+  if (/^[1-9]$/.test(e.key)) return input(+e.key)
+  if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') return K.$('#erase').click()
+  const mv = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -9, ArrowDown: 9 }[e.key]
+  if (mv) { e.preventDefault(); S.sel = S.sel < 0 ? 40 : Math.min(80, Math.max(0, S.sel + mv)); draw() }
+})
+K.$('#help').onclick = () => K.help('ナンプレの遊び方', `<ul>
+<li>空いているマスに1〜9の数字を入れます。</li>
+<li>たての列、よこの行、太い線で囲んだ3×3のブロックのどれにも、1〜9が1つずつ入ります。</li>
+<li>マスをタップしてから、下の数字をタップします。同じ数字をもう一度押すと消えます。</li>
+<li>「メモ」にすると、入るかもしれない数字を小さく書けます。</li>
+<li>どの問題も、答えは1つだけになるように作っています。</li></ul>`)
+
+if (K.cover) {
+  start(2, true).then(() => {
+    for (let k = 0, n = 0; k < 81 && n < 14; k++) if (!S.given[k] && k % 5 === 1) { S.cur[k] = S.sol[k]; n++ }
+    S.sel = 40
+    draw()
+  })
+} else newGame(true)
+}
+</script>
+</body>
+</html>

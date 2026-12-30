@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ハノイの塔</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+.bd{width:min(100cqw,calc(100cqh * 1.5));aspect-ratio:3/2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3%;padding:3% 3% 0;background:linear-gradient(180deg,#1d1a26,#141219);border-radius:20px;box-shadow:var(--depth);position:relative}
+.peg{position:relative;border:0;padding:0;background:none;cursor:pointer;display:flex;flex-direction:column-reverse;align-items:center;padding-bottom:9%}
+.peg::before{content:"";position:absolute;left:50%;bottom:9%;width:5%;height:82%;transform:translateX(-50%);border-radius:6px 6px 0 0;background:linear-gradient(90deg,#b98a5a,#8a6038)}
+.peg::after{content:"";position:absolute;left:0;right:0;bottom:3%;height:6%;border-radius:6px;background:linear-gradient(180deg,#b98a5a,#7a5230)}
+.peg.sel{background:rgba(255,115,71,.1);border-radius:14px}
+.peg.to::after{box-shadow:0 0 0 3px var(--hot)}
+.peg:focus-visible{outline:3px solid var(--ink);outline-offset:-3px;border-radius:14px}
+.dk{position:relative;z-index:2;flex:none;border-radius:999px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.25),0 2px 4px rgba(0,0,0,.3);transition:transform .15s}
+.peg.sel .dk:last-child{transform:translateY(-40%)}
+.chips .chip{font-size:15px}
+.cover .bd{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:96cqw;border-radius:0}
+.cover body{background:#141219}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="undo" type="button">戻す</button>
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="bd" id="bd" aria-label="ハノイの塔"></div></div>
+  <div class="foot chips"><span class="chip">手数 <b id="mv">0</b></span><span class="chip">最少 <b id="min">7</b></span><span class="chip">⏱ <b id="tm">0:00</b></span></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const bd = K.$('#bd'), st = K.$('#st')
+const COLORS = ['#ff6b6b', '#ffa94d', '#ffd43b', '#69db7c', '#38d9a9', '#4dabf7', '#9775fa', '#f783ac']
+const pegs = []
+for (let p = 0; p < 3; p++) { const e = K.h('button', { class: 'peg', type: 'button', onclick: () => tap(p) }); bd.append(e); pegs.push(e) }
+let S = null, timer = 0
+const elapsed = () => (S.started ? ((S.ended || performance.now()) - S.started) / 1000 : 0)
+function draw() {
+  const { t, n, sel } = S
+  for (let p = 0; p < 3; p++) {
+    const e = pegs[p]
+    e.innerHTML = ''
+    for (const d of t[p]) {
+      const w = 34 + (d / n) * 62
+      e.append(K.h('span', { class: 'dk', style: { width: w + '%', height: `${Math.min(11, 72 / n)}%`, background: COLORS[(d - 1) % 8] } }))
+    }
+    e.classList.toggle('sel', p === sel)
+    const can = sel != null && p !== sel && (!t[p].length || t[p][t[p].length - 1] > t[sel][t[sel].length - 1])
+    e.classList.toggle('to', can)
+    e.setAttribute('aria-label', `${p + 1}本目の棒 円盤${t[p].length}枚${p === sel ? '（選択中）' : ''}`)
+  }
+  K.$('#mv').textContent = S.moves
+  K.$('#min').textContent = 2 ** n - 1
+  K.$('#tm').textContent = K.clock(elapsed())
+  K.$('#undo').disabled = !S.hist.length || S.over
+}
+function tap(p) {
+  if (!S || S.over) return
+  const { t } = S
+  if (S.sel == null) { if (t[p].length) S.sel = p; return draw() }
+  if (p === S.sel) { S.sel = null; return draw() }
+  const from = t[S.sel], to = t[p]
+  if (to.length && to[to.length - 1] < from[from.length - 1]) { K.toast('小さい円盤の上に、大きい円盤はのせられません'); S.sel = null; return draw() }
+  to.push(from.pop())
+  S.hist.push([S.sel, p])
+  S.sel = null
+  S.moves++
+  if (!S.started) { S.started = performance.now(); timer = setInterval(() => (K.$('#tm').textContent = K.clock(elapsed())), 500) }
+  draw()
+  if (t[2].length === S.n || (t[1].length === S.n)) win()
+}
+async function win() {
+  S.over = true
+  S.ended = performance.now()
+  clearInterval(timer)
+  const min = 2 ** S.n - 1
+  const rec = K.best('moves' + S.n, S.moves, (a, b) => a < b)
+  st.innerHTML = `完成！<small>${S.moves}手（最少は${min}手）</small>`
+  draw()
+  await K.sleep(400)
+  const r = await K.dialog({ end: true, title: '完成！', big: `${S.moves}手`, body: `<p>${S.moves === min ? '最少の手数でクリア！ 完璧です。' : `最少は${min}手です。`}${rec.isNew && rec.prev != null ? '<br>自己ベスト更新！' : ''}</p>`, buttons: [{ label: S.n < 8 ? `${S.n + 1}枚でやる` : 'もう一度', value: 'up', primary: true }, { label: '同じ枚数でもう一度', value: 'same' }, { label: '見る', value: null }] })
+  if (r === 'up') start(Math.min(8, S.n + 1))
+  else if (r === 'same') start(S.n)
+}
+function start(n) {
+  clearInterval(timer)
+  S = { n, t: [[...Array(n).keys()].map((i) => n - i), [], []], sel: null, moves: 0, hist: [], started: 0, ended: 0, over: false }
+  st.innerHTML = `左の塔を、右の棒へ移す<small>棒をタップ → 移す先の棒をタップ</small>`
+  draw()
+}
+K.$('#undo').onclick = () => {
+  if (!S || !S.hist.length || S.over) return
+  const [a, b] = S.hist.pop()
+  S.t[a].push(S.t[b].pop())
+  S.moves++
+  S.sel = null
+  draw()
+}
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved, title: first ? 'ハノイの塔' : '新しく始める', fields: [{ key: 'n', label: '円盤の数', choices: [[3, '3枚'], [4, '4枚'], [5, '5枚'], [6, '6枚'], [7, '7枚']], def: 3 }], note: first ? '円盤を1枚ずつ動かして、左の塔をそのまま別の棒へ移します。大きい円盤は小さい円盤の上にのせられません。' : null })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set.n)
+  else if (first) start(3)
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  S = s; if (S.started) { S.started = performance.now() - (s._el || 0); clearInterval(timer); timer = setInterval(() => (K.$('#tm').textContent = K.clock(elapsed())), 500) }; draw()
+}
+K.autosave(() => (S && !S.over && S.moves ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#help').onclick = () => K.help('ハノイの塔の遊び方', `<ul><li>一度に動かせるのは、いちばん上の円盤1枚だけです。</li><li>小さい円盤の上に、大きい円盤はのせられません。</li><li>左の棒の塔を、そのままの形で真ん中か右の棒に移したら完成です。</li><li>最少の手数は、円盤が n 枚なら 2の n 乗 − 1 手。3枚なら7手です。</li><li>「戻す」も1手に数えます。</li></ul>`)
+if (K.cover) { start(6); S.t = [[6, 5, 2], [4, 3], [1]]; draw() } else newGame(true)
+}
+</script>
+</body>
+</html>

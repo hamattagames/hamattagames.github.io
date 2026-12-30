@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>リバーシ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--felt:#1f6b45;--felt2:#195a3a;--grid:#0d3a25}
+.bd{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:2px;padding:2px;background:var(--grid);border-radius:12px;box-shadow:var(--depth),inset 0 0 0 4px #0b2f1e;width:100%;height:100%}
+.c{position:relative;background:radial-gradient(circle at 30% 25%,var(--felt),var(--felt2));border:0;padding:0;cursor:pointer;border-radius:3px}
+.c:focus-visible{outline:2px solid var(--hot);outline-offset:-2px}
+.d{position:absolute;inset:9%;border-radius:50%;transition:transform .25s cubic-bezier(.2,.7,.2,1),background .2s}
+.d.k{background:radial-gradient(circle at 35% 30%,#4a4a50,#0b0b0d 70%);box-shadow:0 3px 6px rgba(0,0,0,.5)}
+.d.w{background:radial-gradient(circle at 35% 30%,#fff,#d9d6cf 70%);box-shadow:0 3px 6px rgba(0,0,0,.45)}
+.d.pop{transform:scale(.2)}
+.d.fl{animation:fl .32s ease}
+@keyframes fl{50%{transform:scaleX(.08)}}
+.hint::after{content:"";position:absolute;inset:40%;border-radius:50%;background:rgba(255,255,255,.28)}
+.last::before{content:"";position:absolute;z-index:2;left:50%;top:50%;width:14%;height:14%;margin:-7% 0 0 -7%;border-radius:50%;background:var(--hot)}
+.cover .bd{border-radius:0}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="undo" type="button" aria-label="ひとつ戻す">待った</button>
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="bd" id="bd" role="grid" aria-label="リバーシの盤"></div></div></div>
+  <div class="foot chips">
+    <span class="chip" id="ck"><span class="dot" style="background:#111;box-shadow:inset 0 0 0 1px #555"></span><span id="nk">2</span></span>
+    <span class="chip" id="cw"><span class="dot" style="background:#eee"></span><span id="nw">2</span></span>
+  </div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const N = 8, EMPTY = 0, BLACK = 1, WHITE = 2
+const DIRS = [-9, -8, -7, -1, 1, 7, 8, 9]
+const W = [
+  100, -20, 10, 5, 5, 10, -20, 100,
+  -20, -50, -2, -2, -2, -2, -50, -20,
+  10, -2, 1, 1, 1, 1, -2, 10,
+  5, -2, 1, 0, 0, 1, -2, 5,
+  5, -2, 1, 0, 0, 1, -2, 5,
+  10, -2, 1, 1, 1, 1, -2, 10,
+  -20, -50, -2, -2, -2, -2, -50, -20,
+  100, -20, 10, 5, 5, 10, -20, 100,
+]
+const opp = (p) => 3 - p
+const name = (p) => (p === BLACK ? '黒' : '白')
+
+function flipsOf(b, i, p) {
+  if (b[i] !== EMPTY) return null
+  const out = []
+  for (const d of DIRS) {
+    const line = []
+    let j = i
+    for (;;) {
+      const x = j % N
+      if ((d === -1 || d === -9 || d === 7) && x === 0) break
+      if ((d === 1 || d === 9 || d === -7) && x === N - 1) break
+      j += d
+      if (j < 0 || j >= 64) break
+      if (b[j] === opp(p)) line.push(j)
+      else {
+        if (b[j] === p && line.length) out.push(...line)
+        break
+      }
+    }
+  }
+  return out.length ? out : null
+}
+function movesOf(b, p) {
+  const m = []
+  for (let i = 0; i < 64; i++) {
+    const f = flipsOf(b, i, p)
+    if (f) m.push([i, f])
+  }
+  return m
+}
+function play(b, i, f, p) {
+  const nb = b.slice()
+  nb[i] = p
+  for (const j of f) nb[j] = p
+  return nb
+}
+const count = (b, p) => b.reduce((n, v) => n + (v === p), 0)
+
+// ── コンピュータ ──
+function evalPos(b, p) {
+  const q = opp(p)
+  let s = 0
+  for (let i = 0; i < 64; i++) if (b[i] === p) s += W[i]; else if (b[i] === q) s -= W[i]
+  // 角を取ったあとは、角の隣は悪くない
+  for (const [c, ns] of [[0, [1, 8, 9]], [7, [6, 15, 14]], [56, [57, 48, 49]], [63, [62, 55, 54]]])
+    if (b[c] !== EMPTY) for (const n of ns) if (b[n] === p) s -= W[n]; else if (b[n] === q) s += W[n]
+  const mp = movesOf(b, p).length, mq = movesOf(b, q).length
+  s += 8 * (mp - mq)
+  return s
+}
+function search(b, p, depth, a, beta, exact) {
+  const ms = movesOf(b, p)
+  if (!ms.length) {
+    if (!movesOf(b, opp(p)).length) {
+      const d = count(b, p) - count(b, opp(p))
+      return d > 0 ? 10000 + d : d < 0 ? -10000 + d : 0
+    }
+    return -search(b, opp(p), depth, -beta, -a, exact)
+  }
+  if (depth === 0) return exact ? count(b, p) - count(b, opp(p)) : evalPos(b, p)
+  ms.sort((x, y) => W[y[0]] - W[x[0]])
+  for (const [i, f] of ms) {
+    const v = -search(play(b, i, f, p), opp(p), depth - 1, -beta, -a, exact)
+    if (v > a) a = v
+    if (a >= beta) break
+  }
+  return a
+}
+function cpuMove(b, p, level) {
+  const ms = movesOf(b, p)
+  const empties = count(b, EMPTY)
+  if (level === 1) {
+    // やさしい: 1手先だけ見て、ときどき迷う
+    const sc = ms.map(([i, f]) => [i, f, W[i] + f.length * 2 + Math.random() * 40])
+    sc.sort((x, y) => y[2] - x[2])
+    return sc[0]
+  }
+  const exact = level === 3 && empties <= 12
+  const depth = exact ? empties : level === 2 ? 3 : 5
+  // 同じくらい良い手の中から少し揺らして選ぶ。揺れの幅より悪い手は正確に測らずに切る
+  const noise = exact ? 0 : level === 2 ? 6 : 1
+  let best = null, bv = -Infinity
+  ms.sort((x, y) => W[y[0]] - W[x[0]])
+  for (const [i, f] of ms) {
+    const v = -search(play(b, i, f, p), opp(p), depth - 1, -Infinity, -(bv - noise) , exact) + Math.random() * noise
+    if (v > bv) bv = v, best = [i, f]
+  }
+  return best
+}
+
+// ── 画面 ──
+const bd = K.$('#bd'), st = K.$('#st')
+const cells = []
+for (let i = 0; i < 64; i++) {
+  const c = K.h('button', { class: 'c', type: 'button', role: 'gridcell', 'aria-label': `${'abcdefgh'[i % 8]}${Math.floor(i / 8) + 1}`, onclick: () => tap(i) })
+  c.append(K.h('div', { class: 'd' }))
+  bd.append(c)
+  cells.push(c)
+}
+let S = null // {b, turn, set, you, hist, last, busy, over}
+
+function draw(flipped = [], placed = -1) {
+  const { b, turn } = S
+  const human = isHuman(turn) && !S.over
+  const hint = human ? new Set(movesOf(b, turn).map((m) => m[0])) : new Set()
+  for (let i = 0; i < 64; i++) {
+    const c = cells[i], d = c.firstChild
+    d.className = 'd' + (b[i] === BLACK ? ' k' : b[i] === WHITE ? ' w' : '')
+    if (i === placed) {
+      d.classList.add('pop')
+      requestAnimationFrame(() => requestAnimationFrame(() => d.classList.remove('pop')))
+    }
+    if (flipped.includes(i)) {
+      d.classList.remove('fl')
+      void d.offsetWidth
+      d.classList.add('fl')
+    }
+    c.classList.toggle('hint', hint.has(i))
+    c.classList.toggle('last', i === S.last)
+    c.setAttribute('aria-label', `${'abcdefgh'[i % 8]}${Math.floor(i / 8) + 1} ${b[i] ? name(b[i]) : hint.has(i) ? '置ける' : '空き'}`)
+  }
+  K.$('#nk').textContent = count(b, BLACK)
+  K.$('#nw').textContent = count(b, WHITE)
+  K.$('#ck').classList.toggle('on', turn === BLACK && !S.over)
+  K.$('#cw').classList.toggle('on', turn === WHITE && !S.over)
+  K.$('#undo').disabled = !S.hist.length || S.busy
+  if (S.over) return
+  if (S.set.mode === 'two') st.innerHTML = `${name(turn)}の番<small>置けるところに小さな点が出ます</small>`
+  else st.innerHTML = isHuman(turn) ? `あなたの番（${name(turn)}）<small>点のところに置けます</small>` : `コンピュータが考えています…<small>コンピュータは${name(turn)}</small>`
+}
+const isHuman = (p) => S.set.mode === 'two' || p === S.you
+
+async function tap(i) {
+  if (!S || S.busy || S.over || !isHuman(S.turn)) return
+  const f = flipsOf(S.b, i, S.turn)
+  if (!f) return
+  S.hist.push({ b: S.b, turn: S.turn, last: S.last })
+  doMove(i, f)
+}
+function doMove(i, f) {
+  S.b = play(S.b, i, f, S.turn)
+  S.last = i
+  S.turn = opp(S.turn)
+  draw(f, i)
+  next()
+}
+async function next() {
+  const { b } = S
+  if (!movesOf(b, S.turn).length) {
+    if (!movesOf(b, opp(S.turn)).length) return end()
+    K.toast(`${name(S.turn)}は置けるところがないので、パスします`)
+    S.turn = opp(S.turn)
+    draw()
+  }
+  if (!isHuman(S.turn)) {
+    S.busy = true
+    draw()
+    await K.sleep(420)
+    await K.frame()
+    const m = cpuMove(S.b, S.turn, S.set.level)
+    S.busy = false
+    doMove(m[0], m[1])
+  }
+}
+async function end() {
+  S.over = true
+  draw()
+  const k = count(S.b, BLACK), w = count(S.b, WHITE)
+  let title
+  if (S.set.mode === 'two') title = k === w ? '引き分け' : `${k > w ? '黒' : '白'}の勝ち`
+  else {
+    const me = S.you === BLACK ? k : w, cp = S.you === BLACK ? w : k
+    title = me === cp ? '引き分け' : me > cp ? 'あなたの勝ち！' : 'コンピュータの勝ち'
+    if (me > cp) {
+      const wins = K.store.get('wins', {})
+      wins[S.set.level] = (wins[S.set.level] || 0) + 1
+      K.store.set('wins', wins)
+    }
+  }
+  st.innerHTML = `${title}<small>黒 ${k} − 白 ${w}</small>`
+  const r = await K.dialog({ end: true, title, big: `${k} − ${w}`, body: '<p>黒 − 白 の石の数</p>', buttons: [{ label: 'もう一度', value: 'again', primary: true }, { label: '盤を見る', value: null }] })
+  if (r === 'again') start(S.set)
+}
+function start(set) {
+  const b = new Array(64).fill(EMPTY)
+  b[27] = b[36] = WHITE
+  b[28] = b[35] = BLACK
+  S = { b, turn: BLACK, set, you: set.mode === 'cpu' ? (K.youFirst(set) ? BLACK : WHITE) : BLACK, hist: [], last: -1, busy: false, over: false }
+  draw()
+  next()
+}
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved, title: first ? 'リバーシ' : '新しく始める', fields: K.VS, note: first ? '黒が先手です。相手の石をはさんで裏返し、最後に多いほうが勝ち。' : null })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set)
+  else if (first) start({ mode: 'cpu', level: 2, side: 'first' })
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  S = s; draw(); next()
+}
+K.autosave(() => (S && !S.over && S.hist.length ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#undo').onclick = () => {
+  if (!S.hist.length || S.busy) return
+  // コンピュータと遊んでいるときは、あなたの番まで戻す
+  let h = S.hist.pop()
+  while (S.set.mode === 'cpu' && h.turn !== S.you && S.hist.length) h = S.hist.pop()
+  Object.assign(S, h, { over: false })
+  draw()
+}
+K.$('#help').onclick = () => K.help('リバーシの遊び方', `<ul>
+<li>黒と白で交互に石を置きます。黒が先です。</li>
+<li>相手の石を、自分の石ではさめる場所にだけ置けます。はさんだ石はすべて自分の色に変わります。たて・よこ・ななめ、どの向きでもはさめます。</li>
+<li>置ける場所がないときはパスです。</li>
+<li>両方とも置けなくなったら終わり。石の多いほうの勝ちです。</li>
+<li>角は裏返されないので強い場所です。</li></ul>`)
+
+if (K.cover) {
+  start({ mode: 'two', level: 2, side: 'first' })
+  const seq = [19, 18, 17, 9, 26, 34, 20, 37, 44, 29, 21, 12, 43, 42, 30]
+  for (const i of seq) {
+    const f = flipsOf(S.b, i, S.turn)
+    if (f) { S.b = play(S.b, i, f, S.turn); S.last = i; S.turn = opp(S.turn) }
+    else S.turn = opp(S.turn)
+  }
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

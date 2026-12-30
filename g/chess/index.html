@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>チェス</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--lt:#ecdfc6;--dk:#a9825c}
+.bd{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:100%;height:100%;border-radius:10px;overflow:hidden;box-shadow:0 0 0 4px #5a3e27,0 4px 0 4px var(--edge),0 7px 0 4px var(--edge),0 9px 0 4px color-mix(in srgb,var(--edge) 60%,#000),0 28px 56px rgba(0,0,0,.5)}
+.c{position:relative;border:0;padding:0;background:var(--lt);cursor:pointer}
+.c.d{background:var(--dk)}
+.c:focus-visible{outline:3px solid var(--hot);outline-offset:-3px;z-index:3}
+.c svg{position:absolute;inset:4%;width:92%;height:92%;pointer-events:none;transition:transform .12s}
+.c .w{fill:#faf7ef;stroke:#2a2420}
+.c .k{fill:#2b2725;stroke:#0e0c0b}
+.c svg{stroke-width:1.5;stroke-linejoin:round}
+.c .w .ln{fill:none;stroke:#2a2420;stroke-width:1.4}.c .w .ey{fill:#2a2420;stroke:none}
+.c .k .ln{fill:none;stroke:#e9dfcf;stroke-width:1.4}.c .k .ey{fill:#e9dfcf;stroke:none}
+.c.last{box-shadow:inset 0 0 0 100px rgba(255,214,90,.32)}
+.c.sel{box-shadow:inset 0 0 0 100px rgba(255,115,71,.45)}
+.c.chk{background:radial-gradient(circle,#ff5a3c 0,#ff5a3c55 45%,transparent 70%),var(--lt)}
+.c.d.chk{background:radial-gradient(circle,#ff5a3c 0,#ff5a3c55 45%,transparent 70%),var(--dk)}
+.c.to::after{content:"";position:absolute;inset:36%;border-radius:50%;background:rgba(20,20,20,.28)}
+.c.to.cap::after{inset:4%;background:transparent;border:5px solid rgba(20,20,20,.28)}
+.lb{position:absolute;font-size:9px;font-weight:700;opacity:.65;pointer-events:none}
+.lb.f{right:3px;bottom:1px}.lb.r{left:3px;top:1px}
+.c .lb{color:var(--dk)}.c.d .lb{color:var(--lt)}
+.caps{display:flex;gap:2px;min-height:22px;align-items:center;flex-wrap:wrap}
+.caps svg{width:20px;height:20px}
+.pr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:8px}
+.pr button{aspect-ratio:1;border:0;border-radius:14px;background:var(--lt);padding:6px;cursor:pointer}
+.pr svg{width:100%;height:100%;fill:#faf7ef;stroke:#2a2420;stroke-width:1.5;stroke-linejoin:round}
+.pr .ln{fill:none;stroke:#2a2420}.pr .ey{fill:#2a2420;stroke:none}
+.foot{justify-content:space-between;flex-wrap:nowrap}
+.cover .bd{border-radius:0;box-shadow:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="undo" type="button">待った</button>
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="bd" id="bd" role="grid" aria-label="チェスの盤"></div></div></div>
+  <div class="foot"><div class="caps" id="capW" aria-label="白が取った駒"></div><div class="caps" id="capB" aria-label="黒が取った駒"></div></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script src="engine.js"></script>
+<script>
+{
+const C = window.Chess
+const SVG = {
+  p: '<circle cx="20" cy="12.5" r="5"/><path d="M14.5 19.5h11l-2 3.5h-7z"/><path d="M16 23c0 4-1.5 7-4.5 9.5h17C25.5 30 24 27 24 23z"/><rect x="9.5" y="32.5" width="21" height="4" rx="1.5"/>',
+  r: '<path d="M11 7h4v3h3V7h4v3h3V7h4v7l-3 3v11l3 3v2H11v-2l3-3V17l-3-3z"/><rect x="9" y="33" width="22" height="4" rx="1.5"/><path class="ln" d="M14 17h12M14 28h12"/>',
+  n: '<path d="M29 33H12c0-6 4.5-9 7.5-12.5-3 .8-6 1.6-8.2-.3-2.3-2 .2-5.3 2.7-7.2l5.6-5.2L20 4l2.6 3.6C29.5 10 31 19 29 33z"/><rect x="9.5" y="33" width="21" height="4" rx="1.5"/><circle class="ey" cx="18" cy="12" r="1.3"/><path class="ln" d="M23.5 9.5c3 3 4 8 3.5 15"/>',
+  b: '<circle cx="20" cy="6.5" r="2.6"/><path d="M20 9.5c-7 4.5-8 12-4 17h8c4-5 3-12.5-4-17z"/><path d="M15 27h10l-1 3.5h-8z"/><path d="M11 33.5c3-2.5 15-2.5 18 0V37H11z"/><path class="ln" d="M22 14l-4 5.5"/>',
+  q: '<path d="M9.5 14l4.5 14h12l4.5-14-6 7.5L21.5 9 20 21l-1.5-12-3 12.5z"/><circle cx="9.5" cy="13" r="2.2"/><circle cx="15.5" cy="9" r="2.2"/><circle cx="20" cy="7" r="2.2"/><circle cx="24.5" cy="9" r="2.2"/><circle cx="30.5" cy="13" r="2.2"/><rect x="13" y="28" width="14" height="3.5" rx="1"/><rect x="10" y="32.5" width="20" height="4.5" rx="1.5"/>',
+  k: '<path d="M18.5 3h3v3h3v3h-3v4h-3V9h-3V6h3z"/><path d="M11 17c3-5 15-5 18 0l-3.5 11h-11z"/><rect x="13.5" y="28" width="13" height="3.5" rx="1"/><rect x="10" y="32.5" width="20" height="4.5" rx="1.5"/><path class="ln" d="M14 21h12"/>',
+}
+const NAME = { p: 'ポーン', n: 'ナイト', b: 'ビショップ', r: 'ルーク', q: 'クイーン', k: 'キング' }
+const pieceSvg = (p) => `<svg viewBox="0 0 40 40" aria-hidden="true"><g class="${p < 'a' ? 'w' : 'k'}">${SVG[p.toLowerCase()]}</g></svg>`
+const sqName = (i) => 'abcdefgh'[i & 7] + (8 - (i >> 3))
+const side = (c) => (c === 'w' ? '白' : '黒')
+
+const bd = K.$('#bd'), st = K.$('#st')
+const cells = []
+for (let k = 0; k < 64; k++) {
+  const c = K.h('button', { class: 'c', type: 'button', role: 'gridcell', onclick: () => tap(Number(c.dataset.sq)) })
+  bd.append(c)
+  cells.push(c)
+}
+let S = null // { P, set, you, flip, sel, moves, hist, last, reps, busy, over, capW, capB }
+
+const human = () => S.set.mode === 'two' || S.P.turn === S.you
+function draw() {
+  const P = S.P
+  const lm = human() && !S.over ? C.legal(P) : []
+  const targets = S.sel != null ? lm.filter((m) => m.from === S.sel) : []
+  const chk = C.inCheck(P) ? C.kingSq(P, P.turn) : -1
+  for (let k = 0; k < 64; k++) {
+    const i = S.flip ? 63 - k : k
+    const c = cells[k], p = P.b[i], r = i >> 3, f = i & 7
+    c.dataset.sq = i
+    c.className = 'c' + ((r + f) % 2 ? ' d' : '')
+    if (S.last && (i === S.last.from || i === S.last.to)) c.classList.add('last')
+    if (i === S.sel) c.classList.add('sel')
+    const t = targets.find((m) => m.to === i)
+    if (t) c.classList.add('to'), t.cap && c.classList.add('cap')
+    if (i === chk) c.classList.add('chk')
+    let html = p ? pieceSvg(p) : ''
+    if (k % 8 === 0) html += `<span class="lb r">${8 - r}</span>`
+    if (k >= 56) html += `<span class="lb f">${'abcdefgh'[f]}</span>`
+    c.innerHTML = html
+    c.setAttribute('aria-label', `${sqName(i)} ${p ? side(C.colorOf(p)) + 'の' + NAME[p.toLowerCase()] : '空き'}${t ? '（動かせる）' : ''}`)
+  }
+  K.$('#capW').innerHTML = S.capW.map(pieceSvg).join('')
+  K.$('#capB').innerHTML = S.capB.map(pieceSvg).join('')
+  K.$('#undo').disabled = !S.hist.length || S.busy
+  if (S.over) return
+  const check = chk >= 0 ? '　チェック！' : ''
+  if (S.set.mode === 'two') st.innerHTML = `${side(P.turn)}の番${check}<small>駒をタップすると、動かせるところが出ます</small>`
+  else st.innerHTML = human() ? `あなたの番（${side(P.turn)}）${check}<small>駒をタップ → 行き先をタップ</small>` : `コンピュータが考えています…${check}<small>コンピュータは${side(P.turn)}</small>`
+}
+
+async function tap(i) {
+  if (!S || S.busy || S.over || !human()) return
+  const P = S.P, p = P.b[i]
+  if (S.sel != null) {
+    const ms = C.legal(P).filter((m) => m.from === S.sel && m.to === i)
+    if (ms.length) {
+      let m = ms[0]
+      if (ms.length > 1) {
+        // 成り（昇格）を選ぶ
+        const body = K.h('div', { class: 'pr' })
+        for (const q of 'qrnb') body.append(K.h('button', { type: 'button', 'aria-label': NAME[q], html: `<svg viewBox="0 0 40 40">${SVG[q]}</svg>`, onclick: () => K.$('.dlg') && (pick = q, K.$('.dlg .b').click()) }))
+        let pick = 'q'
+        await K.dialog({ title: 'ポーンが何になるか選ぶ', body, buttons: [{ label: 'クイーンにする', value: 'q', primary: true }] })
+        m = ms.find((x) => x.promo === pick) || ms[0]
+      }
+      S.sel = null
+      play(m)
+      return
+    }
+  }
+  S.sel = p && C.colorOf(p) === P.turn && S.sel !== i ? i : null
+  draw()
+}
+
+function key(P) { return P.b.join(',') + P.turn + P.cast + P.ep }
+function play(m) {
+  const P = S.P
+  S.hist.push({ m, u: null, last: S.last, capW: S.capW.slice(), capB: S.capB.slice(), reps: new Map(S.reps) })
+  if (m.cap) (P.turn === 'w' ? S.capW : S.capB).push(m.cap)
+  S.hist[S.hist.length - 1].u = C.make(P, m)
+  S.last = m
+  const k = key(P)
+  S.reps.set(k, (S.reps.get(k) || 0) + 1)
+  draw()
+  after()
+}
+function material(P) {
+  const ps = P.b.filter((p) => p && p.toLowerCase() !== 'k').map((p) => p.toLowerCase())
+  return ps.length === 0 || (ps.length === 1 && 'nb'.includes(ps[0]))
+}
+async function after() {
+  const P = S.P
+  const ms = C.legal(P)
+  let end = null
+  if (!ms.length) end = C.inCheck(P) ? { win: C.other(P.turn), why: 'チェックメイト' } : { why: 'ステイルメイト（動ける手がない）' }
+  else if (P.half >= 100) end = { why: '50手ルール' }
+  else if ((S.reps.get(key(P)) || 0) >= 3) end = { why: '同じ形が3回' }
+  else if (material(P)) end = { why: 'どちらもチェックメイトできる駒がない' }
+  if (end) return finish(end)
+  if (!human()) {
+    S.busy = true
+    draw()
+    await K.sleep(250)
+    await K.frame()
+    const m = C.bestMove(P, S.set.level)
+    S.busy = false
+    play(m)
+  }
+}
+async function finish({ win, why }) {
+  S.over = true
+  draw()
+  let title
+  if (!win) title = '引き分け'
+  else if (S.set.mode === 'two') title = `${side(win)}の勝ち`
+  else title = win === S.you ? 'あなたの勝ち！' : 'コンピュータの勝ち'
+  if (win && S.set.mode === 'cpu' && win === S.you) {
+    const w = K.store.get('wins', {})
+    w[S.set.level] = (w[S.set.level] || 0) + 1
+    K.store.set('wins', w)
+  }
+  st.innerHTML = `${title}<small>${why}</small>`
+  const r = await K.dialog({ end: true, title, body: `<p>${why}</p>`, buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '盤を見る', value: null }] })
+  if (r) start(S.set)
+}
+function start(set) {
+  const you = set.mode === 'cpu' ? (K.youFirst(set) ? 'w' : 'b') : 'w'
+  const P = C.fromFEN(C.START)
+  S = { P, set, you, flip: set.mode === 'cpu' && you === 'b', sel: null, hist: [], last: null, reps: new Map([[key(P), 1]]), busy: false, over: false, capW: [], capB: [] }
+  draw()
+  after()
+}
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved, title: first ? 'チェス' : '新しく始める', fields: K.VS.map((f) => f.key === 'side' ? { ...f, choices: [['first', '白（先手）'], ['second', '黒（後手）'], ['random', 'おまかせ']] } : f), note: first ? '相手のキングを逃げられなくしたら勝ち（チェックメイト）。白が先に動きます。' : null })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set)
+  else if (first) start({ mode: 'cpu', level: 2, side: 'first' })
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  S = s; draw(); after()
+}
+K.autosave(() => (S && !S.over && S.hist.length ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#undo').onclick = () => {
+  if (!S.hist.length || S.busy) return
+  const back = () => { const h = S.hist.pop(); C.unmake(S.P, h.u); Object.assign(S, { last: h.last, capW: h.capW, capB: h.capB, reps: h.reps }) }
+  back()
+  while (S.set.mode === 'cpu' && S.P.turn !== S.you && S.hist.length) back()
+  S.over = false
+  S.sel = null
+  draw()
+  if (!human()) after()
+}
+K.$('#help').onclick = () => K.help('チェスの遊び方', `<ul>
+<li>白と黒が1手ずつ駒を動かします。白が先です。</li>
+<li>駒をタップすると、動かせるマスに点が出ます。点をタップして動かします。</li>
+<li>相手の駒のあるマスに動くと、その駒を取れます。</li>
+<li>キングが取られそうな状態が「チェック」。逃げられないと「チェックメイト」で負けです。</li>
+<li>キャスリング、アンパッサン、ポーンの昇格（成り）にも対応しています。</li>
+<li>動ける手がないのにチェックされていないときは「ステイルメイト」で引き分けです。</li></ul>
+<p>駒の動き: キングは周り1マス、クイーンはたて・よこ・ななめにどこまでも、ルークはたて・よこ、ビショップはななめ、ナイトはL字（飛び越せる）、ポーンは前に1マス（最初は2マスも）、取るときはななめ前。</p>`)
+
+if (K.cover) {
+  start({ mode: 'two', level: 2, side: 'first' })
+  S.P = C.fromFEN('r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 7')
+  S.last = { from: 22, to: 21 }
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>チェッカー</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--lt:#f0dfc0;--dk:#3f6b4f}
+.bd{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:100%;height:100%;border-radius:10px;overflow:hidden;box-shadow:0 0 0 4px #2a2018,0 4px 0 4px var(--edge),0 7px 0 4px var(--edge),0 9px 0 4px color-mix(in srgb,var(--edge) 60%,#000),0 28px 56px rgba(0,0,0,.5)}
+.c{position:relative;border:0;padding:0;background:var(--lt)}
+.c.d{background:var(--dk);cursor:pointer}
+.c:focus-visible{outline:3px solid var(--hot);outline-offset:-3px;z-index:3}
+.pc{position:absolute;inset:11%;border-radius:50%;display:grid;place-items:center;transition:transform .15s}
+.pc.r{background:radial-gradient(circle at 35% 30%,#ff8a6e,#d8382a 62%,#9c2015);box-shadow:0 3px 0 #6e140c,0 5px 8px rgba(0,0,0,.4)}
+.pc.w{background:radial-gradient(circle at 35% 30%,#fff,#e6e0d4 62%,#b9b0a0);box-shadow:0 3px 0 #8a826f,0 5px 8px rgba(0,0,0,.4)}
+.pc::before{content:"";position:absolute;inset:18%;border-radius:50%;border:2px solid rgba(0,0,0,.18)}
+.pc svg{width:52%;height:52%;position:relative}
+.c.sel .pc{transform:translateY(-6%) scale(1.06)}
+.c.sel{box-shadow:inset 0 0 0 100px rgba(255,214,90,.35)}
+.c.can .pc{box-shadow:0 0 0 3px var(--hot),0 3px 0 rgba(0,0,0,.3)}
+.c.to::after{content:"";position:absolute;inset:36%;border-radius:50%;background:rgba(255,255,255,.5)}
+.c.last{box-shadow:inset 0 0 0 100px rgba(255,255,255,.12)}
+.cover .bd{border-radius:0;box-shadow:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="undo" type="button">待った</button>
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="bd" id="bd" role="grid" aria-label="チェッカーの盤"></div></div></div>
+  <div class="foot chips"><span class="chip" id="cr"><span class="dot" style="background:#d8382a"></span><span id="nr">12</span></span><span class="chip" id="cw"><span class="dot" style="background:#eee"></span><span id="nw">12</span></span></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+// 盤: b[64]、1=赤 2=赤キング -1=白 -2=白キング。赤は下から上へ進み、先に動く
+const CROWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18l-1.5-10-4.5 4-3-7-3 7-4.5-4z" fill="#ffd23f" stroke="#7a5a00" stroke-width="1.2" stroke-linejoin="round"/></svg>'
+const sideOf = (p) => (p > 0 ? 1 : p < 0 ? -1 : 0)
+const isKing = (p) => Math.abs(p) === 2
+function initial() {
+  const b = new Array(64).fill(0)
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if ((r + c) % 2) { if (r < 3) b[r * 8 + c] = -1; else if (r > 4) b[r * 8 + c] = 1 }
+  return b
+}
+function dirsOf(p) { const f = p > 0 ? -1 : 1; return isKing(p) ? [[-1, -1], [-1, 1], [1, -1], [1, 1]] : [[f, -1], [f, 1]] }
+/** 手: {path:[from,...,to], caps:[...], crown} */
+function moves(b, side) {
+  const caps = [], steps = []
+  for (let s = 0; s < 64; s++) {
+    const p = b[s]
+    if (sideOf(p) !== side) continue
+    // 取る手（連続で取れるだけ取る）
+    const dfs = (pos, piece, path, taken) => {
+      let more = false
+      const r0 = pos >> 3, c0 = pos & 7
+      for (const [dr, dc] of dirsOf(piece)) {
+        const r1 = r0 + dr, c1 = c0 + dc, r2 = r0 + 2 * dr, c2 = c0 + 2 * dc
+        if (r2 < 0 || r2 > 7 || c2 < 0 || c2 > 7) continue
+        const mid = r1 * 8 + c1, to = r2 * 8 + c2
+        if (sideOf(b[mid]) !== -side || taken.includes(mid) || (b[to] && to !== s)) continue
+        more = true
+        const crown = !isKing(piece) && (side > 0 ? r2 === 0 : r2 === 7)
+        // 成ったら、その手はそこで終わり
+        if (crown) caps.push({ path: [...path, to], caps: [...taken, mid], crown: true })
+        else dfs(to, piece, [...path, to], [...taken, mid])
+      }
+      if (!more && taken.length) caps.push({ path, caps: taken, crown: false })
+    }
+    dfs(s, p, [s], [])
+    for (const [dr, dc] of dirsOf(p)) {
+      const r = (s >> 3) + dr, c = (s & 7) + dc
+      if (r < 0 || r > 7 || c < 0 || c > 7 || b[r * 8 + c]) continue
+      steps.push({ path: [s, r * 8 + c], caps: [], crown: !isKing(p) && (side > 0 ? r === 0 : r === 7) })
+    }
+  }
+  return caps.length ? caps : steps
+}
+function apply(b, m) {
+  const nb = b.slice(), from = m.path[0], to = m.path[m.path.length - 1]
+  let p = nb[from]
+  nb[from] = 0
+  for (const c of m.caps) nb[c] = 0
+  if (m.crown) p = p * 2
+  nb[to] = p
+  return nb
+}
+// ── コンピュータ ──
+function evaluate(b, side) {
+  let s = 0
+  for (let i = 0; i < 64; i++) {
+    const p = b[i]
+    if (!p) continue
+    const r = i >> 3, c = i & 7
+    let v = isKing(p) ? 165 : 100
+    if (!isKing(p)) v += (p > 0 ? 7 - r : r) * 3 // 前に進んでいる
+    if (!isKing(p) && (p > 0 ? r === 7 : r === 0)) v += 8 // 自陣の一番奥を守る
+    if (c === 0 || c === 7) v += 3
+    s += sideOf(p) * v
+  }
+  return s * side
+}
+function search(b, side, d, a, beta, deadline) {
+  const ms = moves(b, side)
+  if (!ms.length) return -10000 - d
+  if (d <= 0 && !ms[0].caps.length) return evaluate(b, side)
+  if (d <= -6 || performance.now() > deadline) return evaluate(b, side)
+  for (const m of ms) {
+    const v = -search(apply(b, m), -side, d - 1, -beta, -a, deadline)
+    if (v > a) a = v
+    if (a >= beta) break
+  }
+  return a
+}
+function cpuMove(b, side, level) {
+  const ms = moves(b, side)
+  if (ms.length === 1) return ms[0]
+  const depth = level === 1 ? 2 : level === 2 ? 5 : 8
+  const noise = level === 1 ? 60 : level === 2 ? 8 : 0
+  const deadline = performance.now() + 1500
+  let best = ms[0], bv = -Infinity
+  for (const m of K.shuffle(ms.slice())) {
+    const v = -search(apply(b, m), -side, depth - 1, -Infinity, -(bv - noise), deadline) + Math.random() * noise
+    if (v > bv) { bv = v; best = m }
+  }
+  return best
+}
+
+// ── 画面 ──
+const bd = K.$('#bd'), st = K.$('#st')
+const cells = []
+for (let k = 0; k < 64; k++) { const c = K.h('button', { class: 'c', type: 'button', role: 'gridcell', onclick: () => tap(Number(c.dataset.i)) }); bd.append(c); cells.push(c) }
+let S = null
+const name = (s) => (s > 0 ? '赤' : '白')
+const human = () => S.set.mode === 'two' || S.turn === S.you
+function draw() {
+  const ms = human() && !S.over && !S.busy ? moves(S.b, S.turn) : []
+  const movable = new Set(ms.map((m) => m.path[0]))
+  const targets = S.sel != null ? ms.filter((m) => m.path[0] === S.sel).map((m) => m.path[m.path.length - 1]) : []
+  for (let k = 0; k < 64; k++) {
+    const i = S.flip ? 63 - k : k, c = cells[k], p = S.b[i]
+    c.dataset.i = i
+    const dark = ((i >> 3) + (i & 7)) % 2 === 1
+    c.className = 'c' + (dark ? ' d' : '') + (i === S.sel ? ' sel' : '') + (S.sel == null && movable.has(i) && ms[0].caps.length ? ' can' : '') + (targets.includes(i) ? ' to' : '') + (S.last && S.last.includes(i) ? ' last' : '')
+    c.innerHTML = p ? `<span class="pc ${p > 0 ? 'r' : 'w'}">${isKing(p) ? CROWN : ''}</span>` : ''
+    c.setAttribute('aria-label', p ? `${name(sideOf(p))}${isKing(p) ? 'のキング' : 'の駒'}` : dark ? '空き' : '')
+  }
+  K.$('#nr').textContent = S.b.filter((p) => p > 0).length
+  K.$('#nw').textContent = S.b.filter((p) => p < 0).length
+  K.$('#cr').classList.toggle('on', S.turn > 0 && !S.over)
+  K.$('#cw').classList.toggle('on', S.turn < 0 && !S.over)
+  K.$('#undo').disabled = !S.hist.length || S.busy
+  if (S.over) return
+  const must = ms.length && ms[0].caps.length ? '　取れる駒は必ず取ります' : ''
+  if (S.set.mode === 'two') st.innerHTML = `${name(S.turn)}の番<small>駒をタップ → 行き先をタップ${must}</small>`
+  else st.innerHTML = human() ? `あなたの番（${name(S.turn)}）<small>駒をタップ → 行き先をタップ${must}</small>` : `コンピュータが考えています…<small>コンピュータは${name(S.turn)}</small>`
+}
+function tap(i) {
+  if (!S || S.busy || S.over || !human()) return
+  const ms = moves(S.b, S.turn)
+  if (S.sel != null) {
+    const m = ms.find((x) => x.path[0] === S.sel && x.path[x.path.length - 1] === i)
+    if (m) { S.sel = null; return play(m) }
+  }
+  S.sel = ms.some((m) => m.path[0] === i) && S.sel !== i ? i : null
+  if (S.sel == null && sideOf(S.b[i]) === S.turn && ms[0] && ms[0].caps.length) K.toast('取れる駒があるときは、取らなければいけません')
+  draw()
+}
+async function play(m) {
+  S.hist.push({ b: S.b, turn: S.turn, last: S.last, quiet: S.quiet })
+  S.busy = true
+  // 連続で取るときは、1回ずつ見せる
+  let b = S.b
+  for (let k = 1; k < m.path.length; k++) {
+    const part = { path: [m.path[k - 1], m.path[k]], caps: m.caps.slice(k - 1, k), crown: m.crown && k === m.path.length - 1 }
+    b = apply(b, part)
+    S.b = b
+    S.last = [m.path[k - 1], m.path[k]]
+    draw()
+    if (k < m.path.length - 1) await K.sleep(260)
+  }
+  S.quiet = m.caps.length || !isKing(S.b[m.path[m.path.length - 1]]) ? 0 : S.quiet + 1
+  S.busy = false
+  S.turn = -S.turn
+  draw()
+  next()
+}
+async function next() {
+  if (!moves(S.b, S.turn).length) return end(-S.turn)
+  if (S.quiet >= 50) return end(0)
+  if (human()) return
+  S.busy = true
+  draw()
+  await K.sleep(380)
+  await K.frame()
+  const m = cpuMove(S.b, S.turn, S.set.level)
+  S.busy = false
+  play(m)
+}
+async function end(win) {
+  S.over = true
+  draw()
+  const title = !win ? '引き分け' : S.set.mode === 'two' ? `${name(win)}の勝ち` : win === S.you ? 'あなたの勝ち！' : 'コンピュータの勝ち'
+  st.innerHTML = `${title}<small>${win ? `${name(-win)}が動けなくなりました` : 'キングだけで50手、駒が取られなかった'}</small>`
+  const r = await K.dialog({ end: true, title, body: `<p>${win ? `${name(-win)}の駒がなくなるか、動けなくなりました。` : 'キングだけの動きが続いたので引き分けです。'}</p>`, buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '盤を見る', value: null }] })
+  if (r) start(S.set)
+}
+function start(set) {
+  const you = set.mode === 'cpu' ? (K.youFirst(set) ? 1 : -1) : 1
+  S = { b: initial(), turn: 1, set, you, flip: set.mode === 'cpu' && you < 0, sel: null, hist: [], last: null, quiet: 0, busy: false, over: false }
+  draw()
+  next()
+}
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved, title: first ? 'チェッカー' : '新しく始める', fields: K.VS.map((f) => f.key === 'side' ? { ...f, choices: [['first', '赤（先手）'], ['second', '白（後手）'], ['random', 'おまかせ']] } : f), note: first ? 'ななめに進んで、相手の駒を飛び越えて取ります。相手の駒を全部取るか、動けなくしたら勝ち。' : null })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set)
+  else if (first) start({ mode: 'cpu', level: 2, side: 'first' })
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  S = s; draw(); next()
+}
+K.autosave(() => (S && !S.over && S.hist.length ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#undo').onclick = () => {
+  if (!S.hist.length || S.busy) return
+  let h = S.hist.pop()
+  while (S.set.mode === 'cpu' && h.turn !== S.you && S.hist.length) h = S.hist.pop()
+  Object.assign(S, h, { over: false, sel: null })
+  draw()
+  next()
+}
+K.$('#help').onclick = () => K.help('チェッカーの遊び方', `<ul>
+<li>駒は暗いマスの上だけを、ななめ前に1マスずつ進みます。赤が先です。</li>
+<li>となりの相手の駒を飛び越えた先が空いていれば、飛び越えて取れます。続けて取れるときは、そのまま続けて取ります。</li>
+<li>取れる駒があるときは、必ず取らなければいけません（光っている駒が取れる駒です）。</li>
+<li>相手側の一番奥まで進むと「キング」になり、うしろにも動けるようになります。</li>
+<li>相手の駒を全部取るか、相手が動けなくなったら勝ちです。</li></ul>`)
+if (K.cover) {
+  start({ mode: 'two', level: 2, side: 'first' })
+  const b = new Array(64).fill(0)
+  for (const [i, p] of [[1, -1], [5, -1], [10, -1], [14, -1], [17, -1], [21, -2], [26, -1], [28, 1], [35, 1], [37, -1], [42, 1], [44, 2], [49, 1], [51, 1], [55, 1], [58, 1], [62, 1]]) b[i] = p
+  S.b = b
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

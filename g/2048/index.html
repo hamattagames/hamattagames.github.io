@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>2048</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--g:#2a2622;--cell:#3a342e}
+.bd{position:relative;width:100%;height:100%;background:var(--g);border-radius:16px;box-shadow:var(--depth);touch-action:none}
+.bg,.tl{position:absolute;width:calc((100% - 5 * var(--gap)) / 4);height:calc((100% - 5 * var(--gap)) / 4);border-radius:10px}
+.bd{--gap:3%}
+.bg{background:var(--cell)}
+.tl{display:grid;place-items:center;font-weight:900;font-variant-numeric:tabular-nums;transition:left .11s ease,top .11s ease;z-index:2;font-size:min(9cqw,9cqh);color:#2a2018}
+.tl.new{animation:nw .16s ease}
+.tl.mg{animation:mg .18s ease;z-index:3}
+@keyframes nw{from{transform:scale(.2);opacity:0}}
+@keyframes mg{50%{transform:scale(1.14)}}
+.v2{background:#f3ece0}.v4{background:#f1e2c6}.v8{background:#f6b37a;color:#fff}.v16{background:#f69465;color:#fff}.v32{background:#f67a5f;color:#fff}.v64{background:#f45a3c;color:#fff}
+.v128{background:#edd073;color:#fff;font-size:min(7.6cqw,7.6cqh)}.v256{background:#edcc62;color:#fff;font-size:min(7.6cqw,7.6cqh)}.v512{background:#edc850;color:#fff;font-size:min(7.6cqw,7.6cqh)}
+.v1024{background:#edc53f;color:#fff;font-size:min(6.2cqw,6.2cqh)}.v2048{background:#edc22e;color:#fff;font-size:min(6.2cqw,6.2cqh);box-shadow:0 0 30px rgba(237,194,46,.6)}
+.vbig{background:#3c3a32;color:#fff;font-size:min(5.4cqw,5.4cqh)}
+.score{display:flex;gap:8px}
+.score .chip{flex-direction:column;align-items:flex-start;gap:0;padding:6px 14px;border-radius:12px;min-width:84px}
+.score .chip small{font-size:11px;color:var(--dim);font-weight:700}
+.score .chip b{font-size:20px}
+.plus{position:absolute;right:12px;top:-6px;color:var(--ok);font-weight:800;animation:pl .7s ease forwards;pointer-events:none}
+@keyframes pl{to{transform:translateY(-22px);opacity:0}}
+.foot{justify-content:space-between;align-items:center}
+.cover body{background:radial-gradient(circle at 50% 30%,#4a3a28,#0f0f11 80%)}.cover .sq{left:50%;width:90cqh;transform:translate(-50%,-50%)}
+.cover .tl{transition:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">スワイプで動かす<small>同じ数字がぶつかると合体</small></div>
+    <div class="acts">
+      <button class="b" id="undo" type="button">戻す</button>
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="bd" id="bd" aria-label="2048の盤。スワイプか矢印キーで動かす"></div></div></div>
+  <div class="foot">
+    <div class="score"><span class="chip" style="position:relative"><small>スコア</small><b id="sc">0</b></span><span class="chip"><small>ベスト</small><b id="best">0</b></span></div>
+    <span class="dim" id="max" style="font-size:13px"></span>
+  </div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const N = 4
+const bd = K.$('#bd'), st = K.$('#st')
+for (let i = 0; i < N * N; i++) bd.append(K.h('div', { class: 'bg', style: pos(i) }))
+function pos(i) {
+  const r = (i / N) | 0, c = i % N
+  return { left: `calc(var(--gap) + ${c} * ((100% - 5 * var(--gap)) / 4 + var(--gap)))`, top: `calc(var(--gap) + ${r} * ((100% - 5 * var(--gap)) / 4 + var(--gap)))` }
+}
+let S = null, nextId = 1
+// タイル: {id, v, i}
+function spawn(S) {
+  const empty = []
+  for (let i = 0; i < N * N; i++) if (!S.tiles.some((t) => t.i === i && !t.gone)) empty.push(i)
+  if (!empty.length) return
+  S.tiles.push({ id: nextId++, v: Math.random() < 0.9 ? 2 : 4, i: empty[K.rand(empty.length)], fresh: true })
+}
+function grid(S) {
+  const g = new Array(N * N).fill(null)
+  for (const t of S.tiles) if (!t.gone) g[t.i] = t
+  return g
+}
+function move(dir) {
+  if (!S || S.over || K.$('.dlg')) return
+  const g = grid(S)
+  const lines = []
+  for (let a = 0; a < N; a++) {
+    const line = []
+    for (let b = 0; b < N; b++) {
+      const idx = dir === 'left' ? a * N + b : dir === 'right' ? a * N + (N - 1 - b) : dir === 'up' ? b * N + a : (N - 1 - b) * N + a
+      line.push(idx)
+    }
+    lines.push(line)
+  }
+  const snap = JSON.stringify({ tiles: S.tiles.filter((t) => !t.gone), score: S.score })
+  let moved = false, gain = 0
+  S.tiles = S.tiles.filter((t) => !t.gone)
+  for (const t of S.tiles) { t.fresh = false; t.merged = false }
+  for (const line of lines) {
+    let target = 0, last = null
+    for (const idx of line) {
+      const t = g[idx]
+      if (!t) continue
+      if (last && last.v === t.v && !last.merged) {
+        // 合体: t は last の場所へ動いて消え、last が倍になる
+        t.i = last.i
+        t.gone = true
+        last.v *= 2
+        last.merged = true
+        gain += last.v
+        moved = true
+        continue
+      }
+      const dest = line[target++]
+      if (t.i !== dest) moved = true
+      t.i = dest
+      last = t
+    }
+  }
+  if (!moved) return
+  S.prev = snap
+  S.score += gain
+  spawn(S)
+  draw(gain)
+  const max = Math.max(...S.tiles.map((t) => t.v))
+  if (max >= 2048 && !S.won) { S.won = true; setTimeout(() => K.dialog({ title: '2048 達成！', big: String(S.score), body: '<p>このまま続けて、もっと大きな数字をめざせます。</p>', buttons: [{ label: '続ける', value: 1, primary: true }] }), 300) }
+  if (!canMove()) end()
+  K.store.set('game', { tiles: S.tiles.filter((t) => !t.gone).map(({ v, i }) => ({ v, i })), score: S.score, won: S.won })
+}
+function canMove() {
+  const g = grid(S)
+  for (let i = 0; i < N * N; i++) {
+    if (!g[i]) return true
+    const r = (i / N) | 0, c = i % N
+    if (c < N - 1 && g[i + 1] && g[i + 1].v === g[i].v) return true
+    if (r < N - 1 && g[i + N] && g[i + N].v === g[i].v) return true
+  }
+  return false
+}
+const els = new Map()
+function draw(gain = 0) {
+  const live = new Set()
+  for (const t of S.tiles) {
+    live.add(t.id)
+    let e = els.get(t.id)
+    if (!e) {
+      e = K.h('div', { class: 'tl' })
+      bd.append(e)
+      els.set(t.id, e)
+    }
+    Object.assign(e.style, pos(t.i))
+    e.className = `tl ${t.v > 2048 ? 'vbig' : 'v' + t.v}${t.fresh ? ' new' : ''}${t.merged ? ' mg' : ''}`
+    e.textContent = t.v
+  }
+  for (const [id, e] of els) {
+    if (live.has(id)) continue
+    els.delete(id)
+    e.remove()
+  }
+  // 合体で消えるタイルは、動きが見えるように少し残す
+  setTimeout(() => {
+    for (const t of S.tiles) if (t.gone) { const e = els.get(t.id); if (e) { e.remove(); els.delete(t.id) } }
+    S.tiles = S.tiles.filter((t) => !t.gone)
+  }, 120)
+  K.$('#sc').textContent = S.score
+  const best = Math.max(S.score, K.getBest('score') || 0)
+  K.$('#best').textContent = best
+  if (gain) {
+    const p = K.h('span', { class: 'plus' }, '+' + gain)
+    K.$('#sc').parentElement.append(p)
+    setTimeout(() => p.remove(), 700)
+  }
+  K.$('#max').textContent = `いちばん大きい数字 ${Math.max(...S.tiles.map((t) => t.v))}`
+  K.$('#undo').disabled = !S.prev
+}
+async function end() {
+  S.over = true
+  const rec = K.best('score', S.score)
+  K.store.set('game', null)
+  st.innerHTML = `おしまい<small>もう動かせません</small>`
+  await K.sleep(500)
+  const r = await K.dialog({ end: true, title: 'もう動かせません', big: String(S.score), body: `<p>${rec.isNew && rec.prev != null ? 'ベストスコア更新！' : `ベスト ${rec.best}`}</p>`, buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '盤を見る', value: null }] })
+  if (r) start()
+}
+function start(saved) {
+  for (const e of els.values()) e.remove()
+  els.clear()
+  S = { tiles: [], score: 0, over: false, won: false, prev: null }
+  if (saved) {
+    S.tiles = saved.tiles.map((t) => ({ ...t, id: nextId++ }))
+    S.score = saved.score
+    S.won = saved.won
+  } else {
+    spawn(S)
+    spawn(S)
+  }
+  st.innerHTML = 'スワイプで動かす<small>同じ数字がぶつかると合体</small>'
+  draw()
+}
+K.swipe(bd, move)
+K.$('#new').onclick = async () => {
+  if (S && S.score && !S.over) {
+    const r = await K.dialog({ title: '新しく始めますか？', body: `<p>いまのスコア ${S.score} は消えます。</p>`, buttons: [{ label: '新しく始める', value: 1, primary: true }, { label: 'やめる', value: null }] })
+    if (!r) return
+  }
+  K.store.set('game', null)
+  start()
+}
+K.$('#undo').onclick = () => {
+  if (!S || !S.prev) return
+  const p = JSON.parse(S.prev)
+  for (const e of els.values()) e.remove()
+  els.clear()
+  S.tiles = p.tiles.map((t) => ({ ...t, fresh: false, merged: false, gone: false }))
+  S.score = p.score
+  S.prev = null
+  S.over = false
+  st.innerHTML = 'スワイプで動かす<small>同じ数字がぶつかると合体</small>'
+  draw()
+}
+K.$('#help').onclick = () => K.help('2048の遊び方', `<ul>
+<li>画面をスワイプ（パソコンは矢印キー）すると、すべてのタイルがその向きに動きます。</li>
+<li>同じ数字のタイルがぶつかると、合体して2倍になります。</li>
+<li>動かすたびに、空いているところに2か4のタイルが1枚出てきます。</li>
+<li>2048のタイルを作れたら達成。動かせなくなるまで続けられます。</li>
+<li>「戻す」で1手だけ戻せます。遊んでいる途中の盤は、この端末に保存されます。</li></ul>`)
+
+if (K.cover) {
+  start()
+  S.tiles = [[2, 0], [4, 1], [8, 2], [16, 3], [256, 5], [128, 6], [32, 7], [2048, 9], [512, 10], [64, 11], [1024, 13], [4, 14], [2, 15]].map(([v, i]) => ({ v, i, id: nextId++ }))
+  draw()
+} else {
+  const saved = K.store.get('game', null)
+  start(saved && saved.tiles && saved.tiles.length ? saved : null)
+}
+}
+</script>
+</body>
+</html>

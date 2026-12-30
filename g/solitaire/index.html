@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ソリティア</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--felt:#1d5a3c;--felt2:#174a31}
+body{background:radial-gradient(circle at 50% 30%,var(--felt),var(--felt2) 70%,#103523)}
+.tb{position:relative;width:100%;height:100%}
+.slot{position:absolute;border-radius:7px;border:2px dashed rgba(255,255,255,.22);display:grid;place-items:center;color:rgba(255,255,255,.35);font-weight:800;cursor:pointer}
+.slot.to{border-color:var(--hot);border-style:solid;background:rgba(255,115,71,.12)}
+.cd{position:absolute;border-radius:7px;background:#fffdf8;box-shadow:0 1px 2px rgba(0,0,0,.35),0 0 0 1px rgba(0,0,0,.12);transition:left .16s ease,top .16s ease;cursor:pointer;overflow:hidden;font-family:var(--f);touch-action:manipulation}
+.cd.dn{background:repeating-linear-gradient(45deg,#b8433a 0 5px,#9c3329 5px 10px);box-shadow:inset 0 0 0 3px #fffdf8,0 1px 2px rgba(0,0,0,.35)}
+.cd .rk{position:absolute;left:7%;top:3%;font-weight:800;line-height:1;letter-spacing:-.04em}
+.cd .su{position:absolute;right:7%;top:4%;line-height:1}
+.cd .bg{position:absolute;left:0;right:0;bottom:6%;text-align:center;line-height:1}
+.cd.r{color:#c8281e}.cd.k{color:#1c1c1e}
+.cd.sel{box-shadow:0 0 0 3px var(--hot),0 4px 10px rgba(0,0,0,.4);z-index:500!important}
+.cd.to{box-shadow:0 0 0 3px var(--hot)}
+.cd.hint{animation:hn .5s ease 2}
+@keyframes hn{50%{transform:translateY(-6px)}}
+.st small{color:#cfe6d6}
+.foot{justify-content:space-between;align-items:center}
+.cover body{background:radial-gradient(circle at 50% 30%,var(--felt),var(--felt2) 70%)}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">ソリティア<small>カードをタップすると、置ける場所へ動きます</small></div>
+    <div class="acts">
+      <button class="b" id="undo" type="button">戻す</button>
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage" style="place-items:stretch"><div class="tb" id="tb" aria-label="ソリティアの場"></div></div>
+  <div class="foot"><div class="chips"><span class="chip">手数 <b id="mv">0</b></span><span class="chip">⏱ <b id="tm">0:00</b></span></div><button class="b" id="auto" type="button" hidden>自動でしまう</button></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const SUIT = ['♠︎', '♥︎', '♦︎', '♣︎']
+const RANK = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K']
+const red = (c) => c.suit === 1 || c.suit === 2
+const tb = K.$('#tb'), st = K.$('#st')
+let S = null, timer = 0, set = { draw: 1 }
+const els = new Map()
+const slots = {}
+function mkSlot(key, label, onclick) { const e = K.h('div', { class: 'slot', onclick }, label); tb.append(e); slots[key] = e }
+mkSlot('stock', '↻', () => drawStock())
+mkSlot('waste', '', null)
+for (let f = 0; f < 4; f++) mkSlot('f' + f, 'A', () => tapPile({ t: 'f', i: f }))
+for (let t = 0; t < 7; t++) mkSlot('t' + t, 'K', () => tapPile({ t: 't', i: t }))
+
+function deal() {
+  const deck = []
+  for (let s = 0; s < 4; s++) for (let r = 1; r <= 13; r++) deck.push({ id: s * 13 + r, suit: s, rank: r, up: false })
+  K.shuffle(deck)
+  const tab = Array.from({ length: 7 }, () => [])
+  for (let t = 0; t < 7; t++) for (let k = 0; k <= t; k++) { const c = deck.pop(); c.up = k === t; tab[t].push(c) }
+  return { stock: deck, waste: [], found: [[], [], [], []], tab }
+}
+const pileOf = (P, ref) => (ref.t === 'stock' ? P.stock : ref.t === 'waste' ? P.waste : ref.t === 'f' ? P.found[ref.i] : P.tab[ref.i])
+const snapshot = () => JSON.stringify({ stock: S.stock, waste: S.waste, found: S.found, tab: S.tab, moves: S.moves })
+function canFound(c, f) { const p = S.found[f]; return p.length ? p[p.length - 1].suit === c.suit && p[p.length - 1].rank === c.rank - 1 : c.rank === 1 }
+function canTab(c, t) { const p = S.tab[t]; if (!p.length) return c.rank === 13; const top = p[p.length - 1]; return top.up && red(top) !== red(c) && top.rank === c.rank + 1 }
+/** カード（どの山の何枚目か）を動かせる先 */
+function targets(ref, idx) {
+  const p = pileOf(S, ref), c = p[idx], single = idx === p.length - 1, out = []
+  if (single && ref.t !== 'f') for (let f = 0; f < 4; f++) if (canFound(c, f)) { out.push({ t: 'f', i: f }); break }
+  for (let t = 0; t < 7; t++) if (!(ref.t === 't' && ref.i === t) && canTab(c, t)) out.push({ t: 't', i: t })
+  return out
+}
+function move(ref, idx, to) {
+  S.hist.push(snapshot())
+  const from = pileOf(S, ref), cards = from.splice(idx)
+  pileOf(S, to).push(...cards)
+  if (ref.t === 't' && from.length && !from[from.length - 1].up) from[from.length - 1].up = true
+  S.moves++
+  S.sel = null
+  if (!S.started) startClock()
+  draw()
+  check()
+}
+function startClock() { S.started = performance.now(); timer = setInterval(() => (K.$('#tm').textContent = K.clock(elapsed())), 500) }
+const elapsed = () => (S.started ? ((S.ended || performance.now()) - S.started) / 1000 : 0)
+function drawStock() {
+  if (!S || S.over) return
+  S.sel = null
+  S.hist.push(snapshot())
+  if (!S.stock.length) {
+    if (!S.waste.length) { S.hist.pop(); return }
+    S.stock = S.waste.reverse().map((c) => ({ ...c, up: false }))
+    S.waste = []
+  } else for (let k = 0; k < set.draw && S.stock.length; k++) { const c = S.stock.pop(); c.up = true; S.waste.push(c) }
+  S.moves++
+  if (!S.started) startClock()
+  draw()
+}
+function tapCard(ref, idx) {
+  if (!S || S.over) return
+  const p = pileOf(S, ref), c = p[idx]
+  if (ref.t === 'stock') return drawStock()
+  if (!c.up) return
+  if (ref.t === 'waste' && idx !== p.length - 1) return
+  // 選んでいるカードがあり、そこへ置けるなら置く
+  if (S.sel && !(S.sel.ref.t === ref.t && S.sel.ref.i === ref.i)) {
+    const ok = targets(S.sel.ref, S.sel.idx).find((x) => x.t === ref.t && x.i === ref.i)
+    if (ok) return move(S.sel.ref, S.sel.idx, ok)
+  }
+  const ts = targets(ref, idx)
+  if (!ts.length) { S.sel = null; draw(); return K.toast('置ける場所がありません') }
+  // 組札に置けるなら組札へ。行き先が1つならそこへ。いくつかあれば選ばせる
+  if (ts[0].t === 'f' || ts.length === 1) return move(ref, idx, ts[0])
+  const nonEmpty = ts.filter((x) => x.t === 't' && S.tab[x.i].length)
+  if (nonEmpty.length === 1 && c.rank !== 13) return move(ref, idx, nonEmpty[0])
+  S.sel = { ref, idx }
+  draw()
+}
+function tapPile(ref) {
+  if (!S || S.over || !S.sel) return
+  const ok = targets(S.sel.ref, S.sel.idx).find((x) => x.t === ref.t && x.i === ref.i)
+  if (ok) move(S.sel.ref, S.sel.idx, ok)
+}
+function check() {
+  const left = S.found.reduce((n, p) => n + p.length, 0)
+  if (left === 52) return win()
+  const allUp = !S.stock.length && !S.waste.length && S.tab.every((p) => p.every((c) => c.up))
+  K.$('#auto').hidden = !allUp
+}
+async function autoFinish() {
+  K.$('#auto').hidden = true
+  for (let guard = 0; guard < 60; guard++) {
+    let moved = false
+    for (let t = 0; t < 7 && !moved; t++) {
+      const p = S.tab[t]
+      if (!p.length) continue
+      for (let f = 0; f < 4; f++) if (canFound(p[p.length - 1], f)) { move({ t: 't', i: t }, p.length - 1, { t: 'f', i: f }); moved = true; break }
+    }
+    if (!moved || S.over) break
+    await K.sleep(70)
+  }
+}
+async function win() {
+  S.over = true
+  S.ended = performance.now()
+  clearInterval(timer)
+  const t = Math.round(elapsed())
+  const rec = K.best('time' + set.draw, t, (a, b) => a < b)
+  st.innerHTML = `クリア！<small>${S.moves}手・${K.clock(t)}</small>`
+  draw()
+  await K.sleep(500)
+  const r = await K.dialog({ end: true, title: 'クリア！', big: K.clock(t), body: `<p>${S.moves}手・${rec.isNew && rec.prev != null ? '自己ベスト更新！' : `いちばん速い記録 ${K.clock(rec.best)}`}</p>`, buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '見る', value: null }] })
+  if (r) start()
+}
+
+// ── 並べ方 ──
+function layout() {
+  const W = tb.clientWidth, H = tb.clientHeight
+  const gap = Math.max(4, W * 0.014)
+  let w = (W - gap * 6) / 7, h = w * 1.42
+  return { W, H, gap, w, h }
+}
+function cardEl(c) {
+  let e = els.get(c.id)
+  if (!e) {
+    e = K.h('div', { class: 'cd' })
+    tb.append(e)
+    els.set(c.id, e)
+  }
+  return e
+}
+function draw() {
+  const L = layout(), { w, h, gap } = L
+  const fs = (k) => `${Math.round(w * k)}px`
+  const posX = (col) => col * (w + gap)
+  const place = (e, x, y, z) => { e.style.left = x + 'px'; e.style.top = y + 'px'; e.style.width = w + 'px'; e.style.height = h + 'px'; e.style.zIndex = z }
+  // 枠
+  place(slots.stock, posX(0), 0, 0); place(slots.waste, posX(1), 0, 0)
+  for (let f = 0; f < 4; f++) place(slots['f' + f], posX(3 + f), 0, 0)
+  const ty = h + gap * 2.2
+  for (let t = 0; t < 7; t++) place(slots['t' + t], posX(t), ty, 0)
+  for (const s of Object.values(slots)) s.style.fontSize = fs(0.3)
+  const selTargets = S.sel ? targets(S.sel.ref, S.sel.idx) : []
+  const isTo = (t, i) => selTargets.some((x) => x.t === t && x.i === i)
+  for (let f = 0; f < 4; f++) slots['f' + f].classList.toggle('to', isTo('f', f))
+  for (let t = 0; t < 7; t++) slots['t' + t].classList.toggle('to', isTo('t', t))
+  slots.stock.textContent = S.stock.length ? '' : S.waste.length ? '↻' : ''
+  const face = (e, c, ref, idx) => {
+    e.className = 'cd ' + (c.up ? (red(c) ? 'r' : 'k') : 'dn')
+    if (c.up) {
+      if (e.dataset.f !== '1') { e.innerHTML = `<span class="rk" style="font-size:${fs(0.32)}">${RANK[c.rank]}</span><span class="su" style="font-size:${fs(0.26)}">${SUIT[c.suit]}</span><span class="bg" style="font-size:${fs(0.5)}">${SUIT[c.suit]}</span>`; e.dataset.f = '1' }
+      e.setAttribute('aria-label', `${['スペード', 'ハート', 'ダイヤ', 'クラブ'][c.suit]}の${RANK[c.rank]}`)
+    } else { if (e.dataset.f !== '0') { e.innerHTML = ''; e.dataset.f = '0' } e.setAttribute('aria-label', 'うら向きのカード') }
+    e.onclick = (ev) => { ev.stopPropagation(); tapCard(ref, idx) }
+    if (S.sel && S.sel.ref.t === ref.t && S.sel.ref.i === ref.i && idx >= S.sel.idx) e.classList.add('sel')
+  }
+  const seen = new Set()
+  S.stock.forEach((c, k) => { const e = cardEl(c); place(e, posX(0) + Math.min(k, 3) * 0.6, -Math.min(k, 3) * 0.6, 10 + k); face(e, c, { t: 'stock' }, k); seen.add(c.id) })
+  const wv = S.waste.length
+  S.waste.forEach((c, k) => {
+    const e = cardEl(c)
+    // 3枚めくりのときは、上の3枚を少しずらして見せる
+    const shown = set.draw === 3 ? Math.max(0, k - (wv - 3)) : 0
+    place(e, posX(1) + shown * w * 0.22, 0, 100 + k)
+    face(e, c, { t: 'waste' }, k)
+    seen.add(c.id)
+  })
+  S.found.forEach((p, f) => p.forEach((c, k) => { const e = cardEl(c); place(e, posX(3 + f), 0, 200 + k); face(e, c, { t: 'f', i: f }, k); seen.add(c.id) }))
+  const avail = L.H - ty - h - 4
+  S.tab.forEach((p, t) => {
+    // 列が長いときは重ね幅を詰める
+    let dn = h * 0.16, up = h * 0.3
+    const need = p.reduce((s, c, k) => s + (k === p.length - 1 ? 0 : c.up ? up : dn), 0)
+    if (need > avail && need > 0) { const k = avail / need; dn *= k; up *= k }
+    let y = ty
+    p.forEach((c, k) => {
+      const e = cardEl(c)
+      place(e, posX(t), y, 300 + k)
+      face(e, c, { t: 't', i: t }, k)
+      seen.add(c.id)
+      y += c.up ? up : dn
+    })
+  })
+  for (const [id, e] of els) if (!seen.has(id)) { e.remove(); els.delete(id) }
+  K.$('#mv').textContent = S.moves
+  K.$('#undo').disabled = !S.hist.length || S.over
+  if (!S.over) st.innerHTML = S.sel ? '置く場所をタップ<small>光っているところに置けます</small>' : `ソリティア<small>カードをタップすると、置ける場所へ動きます（${set.draw}枚めくり）</small>`
+}
+addEventListener('resize', () => S && draw())
+function start() {
+  clearInterval(timer)
+  for (const e of els.values()) e.remove()
+  els.clear()
+  S = { ...deal(), hist: [], moves: 0, sel: null, started: 0, ended: 0, over: false }
+  K.$('#tm').textContent = '0:00'
+  K.$('#auto').hidden = true
+  draw()
+}
+K.$('#undo').onclick = () => {
+  if (!S || !S.hist.length || S.over) return
+  const p = JSON.parse(S.hist.pop())
+  Object.assign(S, p, { sel: null })
+  draw()
+  check()
+}
+K.$('#auto').onclick = autoFinish
+tb.addEventListener('click', (e) => { if (e.target === tb && S && S.sel) { S.sel = null; draw() } })
+async function newGame(first) {
+  if (first) start()
+  const saved = first ? K.resume.load() : null
+  const s = await K.setup({ resume: !!saved, title: first ? 'ソリティア' : '新しく始める', fields: [{ key: 'draw', label: '山札のめくり方', choices: [[1, '1枚ずつ'], [3, '3枚ずつ']], def: 1 }], note: first ? 'カードをA〜Kまでマークごとに右上へ集めたらクリア。場の列には、赤と黒を交互に、数字を1つずつ小さく重ねます。' : null })
+  if (s?.resume || (!s && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (s) set = s
+  start()
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  if (s._draw) set = s._draw
+  start(); S = s; if (S.started) { S.started = performance.now() - (s._el || 0); clearInterval(timer); timer = setInterval(() => (K.$('#tm').textContent = K.clock(elapsed())), 500) }; draw()
+}
+K.autosave(() => (S && !S.over && S.moves ? { ...S, _draw: set } : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#help').onclick = () => K.help('ソリティアの遊び方', `<ul>
+<li>右上の4つの場所（組札）に、マークごとにA、2、3…Kの順で積んだらクリアです。</li>
+<li>下の7列には、赤と黒が交互になるように、数字を1つずつ小さく重ねられます（例: 黒の8の上に赤の7）。表になっている続きのカードは、まとめて動かせます。</li>
+<li>空いた列に置けるのはKだけです。</li>
+<li>左上の山札をタップすると、カードがめくれます。なくなったら、もう一度タップで最初から。</li>
+<li>カードをタップすると、置ける場所へ自動で動きます。置ける場所がいくつかあるときは、カードが光るので、置きたい場所をタップします。</li></ul>`)
+if (K.cover) {
+  set = { draw: 1 }
+  start()
+  // 途中の場面: 組札を少し進め、列も表にしておく
+  const all = []
+  for (const p of [S.stock, S.waste, ...S.tab]) all.push(...p.splice(0))
+  const take = (suit, rank) => { const i = all.findIndex((c) => c.suit === suit && c.rank === rank); const c = all.splice(i, 1)[0]; c.up = true; return c }
+  S.found = [[take(0, 1), take(0, 2), take(0, 3)], [take(1, 1), take(1, 2)], [take(2, 1)], []]
+  const cols = [[[3, 13], [1, 12], [0, 11]], [[2, 9]], [[0, 10], [1, 9], [3, 8], [2, 7]], [[1, 13], [3, 12]], [[0, 6], [1, 5]], [[2, 13], [3, 11], [1, 10], [0, 9]], [[3, 4]]]
+  const ups = cols.map((col) => col.map(([s, r]) => take(s, r)))
+  S.waste = [take(3, 2)]
+  S.tab = ups.map((u, t) => [...all.splice(0, Math.min(t, 3)).map((c) => ({ ...c, up: false })), ...u])
+  S.stock = all.splice(0).map((c) => ({ ...c, up: false }))
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

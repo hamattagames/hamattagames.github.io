@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>五目並べ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--ban:#e2b86b;--ban2:#d4a556;--ink2:#3b2a12}
+.bd{position:relative;width:100%;height:100%;border-radius:8px;background:linear-gradient(150deg,var(--ban),var(--ban2));box-shadow:var(--depth),inset 0 0 0 1px rgba(0,0,0,.2);display:grid;grid-template-columns:repeat(15,minmax(0,1fr));grid-template-rows:repeat(15,minmax(0,1fr));padding:1.6%}
+.c{position:relative;border:0;padding:0;background:none;cursor:pointer}
+.c::before,.c::after{content:"";position:absolute;background:var(--ink2);opacity:.7}
+.c::before{left:0;right:0;top:50%;height:1px}
+.c::after{top:0;bottom:0;left:50%;width:1px}
+.c.el::before{left:50%}.c.er::before{right:50%}.c.et::after{top:50%}.c.eb::after{bottom:50%}
+.c.star .dt{position:absolute;left:50%;top:50%;width:22%;height:22%;margin:-11% 0 0 -11%;border-radius:50%;background:var(--ink2)}
+.s{position:absolute;inset:6%;border-radius:50%;z-index:2;transition:transform .18s cubic-bezier(.2,.7,.2,1)}
+.s.k{background:radial-gradient(circle at 35% 30%,#555,#0d0d0f 70%);box-shadow:0 2px 4px rgba(0,0,0,.45)}
+.s.w{background:radial-gradient(circle at 35% 30%,#fff,#d8d4cb 70%);box-shadow:0 2px 4px rgba(0,0,0,.35)}
+.s.pop{transform:scale(.3)}
+.c.last .s::after{content:"";position:absolute;left:50%;top:50%;width:28%;height:28%;margin:-14% 0 0 -14%;border-radius:50%;background:var(--hot)}
+.c.win .s{box-shadow:0 0 0 3px var(--hot),0 2px 4px rgba(0,0,0,.45)}
+.c:focus-visible{outline:2px solid var(--hot);outline-offset:-2px;z-index:3;border-radius:50%}
+.cover .bd{border-radius:0;box-shadow:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="undo" type="button">待った</button>
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="bd" id="bd" role="grid" aria-label="五目並べの盤"></div></div></div>
+  <div class="foot chips"><span class="chip" id="ck"><span class="dot" style="background:#111;box-shadow:inset 0 0 0 1px #555"></span>黒</span><span class="chip" id="cw"><span class="dot" style="background:#eee"></span>白</span></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const N = 15, BLACK = 1, WHITE = 2
+const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]]
+const opp = (p) => 3 - p
+const name = (p) => (p === BLACK ? '黒' : '白')
+const bd = K.$('#bd'), st = K.$('#st')
+const cells = []
+for (let i = 0; i < N * N; i++) {
+  const r = (i / N) | 0, c = i % N
+  const cls = ['c', c === 0 && 'el', c === N - 1 && 'er', r === 0 && 'et', r === N - 1 && 'eb', [3, 7, 11].includes(r) && [3, 7, 11].includes(c) && 'star'].filter(Boolean).join(' ')
+  const el = K.h('button', { class: cls, type: 'button', role: 'gridcell', 'aria-label': `${r + 1}の${c + 1}`, onclick: () => tap(i) })
+  el.append(K.h('span', { class: 'dt' }))
+  bd.append(el)
+  cells.push(el)
+}
+let S = null
+
+/** i に p を置いたとき、5つ以上並ぶ線（なければ null） */
+function fiveAt(b, i, p) {
+  const r0 = (i / N) | 0, c0 = i % N
+  for (const [dr, dc] of DIRS) {
+    const line = [i]
+    for (const s of [1, -1]) {
+      let r = r0 + dr * s, c = c0 + dc * s
+      while (r >= 0 && r < N && c >= 0 && c < N && b[r * N + c] === p) { line.push(r * N + c); r += dr * s; c += dc * s }
+    }
+    if (line.length >= 5) return line
+  }
+  return null
+}
+// ── コンピュータ: 置いたときにできる並びの点（攻め）と、相手に置かれたときの点（守り）を足す ──
+function lineScore(b, i, p) {
+  const r0 = (i / N) | 0, c0 = i % N
+  let total = 0, fours = 0, threes = 0
+  for (const [dr, dc] of DIRS) {
+    let count = 1, open = 0, gap = 0
+    for (const s of [1, -1]) {
+      let r = r0 + dr * s, c = c0 + dc * s, used = false
+      for (;;) {
+        if (r < 0 || r >= N || c < 0 || c >= N) break
+        const v = b[r * N + c]
+        if (v === p) { count++; r += dr * s; c += dc * s; continue }
+        if (v === 0) {
+          // 1マスあけて自分の石が続く（飛び三・飛び四）
+          const r2 = r + dr * s, c2 = c + dc * s
+          if (!used && r2 >= 0 && r2 < N && c2 >= 0 && c2 < N && b[r2 * N + c2] === p) { used = true; gap++; r = r2; c = c2; continue }
+          open++
+        }
+        break
+      }
+    }
+    if (count >= 5 && !gap) return 1e7
+    let v = 0
+    if (count >= 5) v = 9000 // 飛びの五は、あと1手で五
+    else if (count === 4) v = open === 2 && !gap ? 2e5 : open >= 1 ? 9000 : 0
+    else if (count === 3) v = open === 2 ? (gap ? 2500 : 4000) : open === 1 ? 400 : 0
+    else if (count === 2) v = open === 2 ? 250 : open === 1 ? 40 : 0
+    else v = open === 2 ? 8 : 2
+    if (v >= 9000) fours++
+    if (v >= 2500 && v < 9000) threes++
+    total += v
+  }
+  // 四三・三三は強い
+  if (fours >= 2 || (fours && threes)) total += 1e5
+  else if (threes >= 2) total += 3e4
+  return total
+}
+function candidates(b) {
+  const out = []
+  for (let i = 0; i < N * N; i++) {
+    if (b[i]) continue
+    const r0 = (i / N) | 0, c0 = i % N
+    let near = false
+    for (let dr = -2; dr <= 2 && !near; dr++) for (let dc = -2; dc <= 2; dc++) {
+      const r = r0 + dr, c = c0 + dc
+      if (r >= 0 && r < N && c >= 0 && c < N && b[r * N + c]) { near = true; break }
+    }
+    if (near) out.push(i)
+  }
+  return out
+}
+/** p が置けば五になる空きマス（last の周りだけ見る） */
+function fivePoints(b, p, last) {
+  const out = []
+  const r0 = (last / N) | 0, c0 = last % N
+  for (const [dr, dc] of DIRS) for (let k = -4; k <= 4; k++) {
+    const r = r0 + dr * k, c = c0 + dc * k
+    if (r < 0 || r >= N || c < 0 || c >= N) continue
+    const j = r * N + c
+    if (b[j] || out.includes(j)) continue
+    b[j] = p
+    if (fiveAt(b, j, p)) out.push(j)
+    b[j] = 0
+  }
+  return out
+}
+/** 四を打ち続けて勝てる最初の手（なければ -1）。相手は毎回止めるしかない */
+function vcf(b, p, depth, deadline) {
+  if (depth <= 0 || performance.now() > deadline) return -1
+  for (const i of candidates(b)) {
+    const ls = lineScore(b, i, p)
+    if (ls < 9000) continue
+    b[i] = p
+    if (fiveAt(b, i, p)) { b[i] = 0; return i }
+    const pts = fivePoints(b, p, i)
+    let win = -1
+    if (pts.length >= 2) win = i
+    else if (pts.length === 1) {
+      const j = pts[0]
+      b[j] = opp(p)
+      // 止めた石で相手が五なら失敗。相手に四ができたら、その先は読まない（安全のため）
+      if (!fiveAt(b, j, opp(p)) && !fivePoints(b, opp(p), j).length && vcf(b, p, depth - 1, deadline) >= 0) win = i
+      b[j] = 0
+    }
+    b[i] = 0
+    if (win >= 0) return win
+  }
+  return -1
+}
+function cpuMove(b, p, level) {
+  if (!b.some((v) => v)) return 7 * N + 7
+  const cs = candidates(b)
+  const def = level === 1 ? 0.5 : 0.95
+  const noise = level === 1 ? 0.6 : level === 2 ? 0.06 : 0
+  const scored = cs.map((i) => {
+    const a = lineScore(b, i, p), d = lineScore(b, i, opp(p))
+    let v = a >= 1e7 ? 1e9 : d >= 1e7 ? 5e8 : a + d * def
+    // やさしい: ときどき相手の三を見落とす
+    if (level === 1 && d >= 2500 && d < 1e7 && Math.random() < 0.35) v = a
+    v *= 1 + (Math.random() - 0.5) * noise
+    return [i, v]
+  })
+  scored.sort((x, y) => y[1] - x[1])
+  if (level === 1 || scored[0][1] >= 5e8) return scored[0][0]
+  const deadline = performance.now() + (level === 3 ? 900 : 400)
+  // 四を続けて勝てるなら、その手
+  const w = vcf(b, p, level === 3 ? 12 : 6, deadline)
+  if (w >= 0) return w
+  if (level === 2) return scored[0][0]
+  // つよい: 相手に四の連続で勝たれないように、上位の手から安全なものを選ぶ
+  const threat = vcf(b, opp(p), 10, deadline)
+  if (threat < 0) return scored[0][0]
+  for (const [i] of scored.slice(0, 12)) {
+    b[i] = p
+    const still = vcf(b, opp(p), 10, deadline + 300)
+    b[i] = 0
+    if (still < 0) return i
+  }
+  return threat
+}
+
+function draw(placed = -1) {
+  const { b } = S
+  for (let i = 0; i < N * N; i++) {
+    const c = cells[i]
+    let s = c.querySelector('.s')
+    if (b[i] && !s) {
+      s = K.h('span', { class: 's ' + (b[i] === BLACK ? 'k' : 'w') + (i === placed ? ' pop' : '') })
+      c.append(s)
+      if (i === placed) requestAnimationFrame(() => requestAnimationFrame(() => s.classList.remove('pop')))
+    } else if (!b[i] && s) s.remove()
+    c.classList.toggle('last', i === S.last)
+    c.classList.toggle('win', !!S.win && S.win.includes(i))
+  }
+  K.$('#ck').classList.toggle('on', S.turn === BLACK && !S.over)
+  K.$('#cw').classList.toggle('on', S.turn === WHITE && !S.over)
+  K.$('#undo').disabled = !S.hist.length || S.busy
+  if (S.over) return
+  if (S.set.mode === 'two') st.innerHTML = `${name(S.turn)}の番<small>たて・よこ・ななめに5つ並べたら勝ち</small>`
+  else st.innerHTML = isHuman() ? `あなたの番（${name(S.turn)}）<small>好きな交点をタップ</small>` : `コンピュータが考えています…<small>コンピュータは${name(S.turn)}</small>`
+}
+const isHuman = () => S.set.mode === 'two' || S.turn === S.you
+function tap(i) {
+  if (!S || S.busy || S.over || !isHuman() || S.b[i]) return
+  put(i)
+}
+function put(i) {
+  S.hist.push(i)
+  S.b[i] = S.turn
+  S.last = i
+  const w = fiveAt(S.b, i, S.turn)
+  if (w) {
+    S.win = w
+    S.over = true
+    draw(i)
+    return end(S.turn)
+  }
+  if (S.hist.length === N * N) { S.over = true; draw(i); return end(0) }
+  S.turn = opp(S.turn)
+  draw(i)
+  next()
+}
+async function next() {
+  if (isHuman()) return
+  S.busy = true
+  draw()
+  await K.sleep(350)
+  await K.frame()
+  const m = cpuMove(S.b, S.turn, S.set.level)
+  S.busy = false
+  put(m)
+}
+async function end(win) {
+  let title = !win ? '引き分け' : S.set.mode === 'two' ? `${name(win)}の勝ち` : win === S.you ? 'あなたの勝ち！' : 'コンピュータの勝ち'
+  st.innerHTML = `${title}<small>${S.hist.length}手</small>`
+  await K.sleep(700)
+  const r = await K.dialog({ end: true, title, body: `<p>${S.hist.length}手で決まりました。</p>`, buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '盤を見る', value: null }] })
+  if (r) start(S.set)
+}
+function start(set) {
+  S = { b: new Array(N * N).fill(0), turn: BLACK, set, you: set.mode === 'cpu' ? (K.youFirst(set) ? BLACK : WHITE) : BLACK, hist: [], last: -1, busy: false, over: false, win: null }
+  for (const c of cells) c.querySelector('.s')?.remove()
+  draw()
+  next()
+}
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved, title: first ? '五目並べ' : '新しく始める', fields: K.VS, note: first ? '黒が先手。たて・よこ・ななめのどれかに、自分の石を5つ並べたら勝ちです。' : null })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set)
+  else if (first) start({ mode: 'cpu', level: 2, side: 'first' })
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  S = s; draw(); next()
+}
+K.autosave(() => (S && !S.over && S.hist.length ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#undo').onclick = () => {
+  if (!S.hist.length || S.busy) return
+  const back = () => { const i = S.hist.pop(); S.b[i] = 0; S.turn = S.b.filter(Boolean).length % 2 ? WHITE : BLACK }
+  back()
+  if (S.set.mode === 'cpu' && S.turn !== S.you && S.hist.length) back()
+  S.last = S.hist.length ? S.hist[S.hist.length - 1] : -1
+  S.over = false
+  S.win = null
+  draw()
+  next()
+}
+K.$('#help').onclick = () => K.help('五目並べの遊び方', `<ul>
+<li>黒と白が交互に、盤の交点に石を置きます。黒が先です。</li>
+<li>たて・よこ・ななめのどれかに、自分の石を5つ以上まっすぐ並べたら勝ちです。</li>
+<li>両はしがあいた3つ（三）や4つ（四）は、相手が止めないと勝ちにつながります。</li>
+<li>禁じ手はありません（自由ルール）。</li></ul>`)
+
+if (K.cover) {
+  start({ mode: 'two', level: 2, side: 'first' })
+  for (const i of [112, 113, 97, 127, 98, 96, 83, 68, 84, 99, 69, 128, 82]) { S.b[i] = S.turn; S.hist.push(i); S.last = i; S.turn = opp(S.turn) }
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

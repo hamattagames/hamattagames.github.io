@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>スネーク</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+.wrap{position:relative;width:100%;height:100%;touch-action:none}
+canvas{display:block;width:100%;height:100%;border-radius:16px;background:#14251b;box-shadow:0 18px 40px rgba(0,0,0,.45)}
+.ov{position:absolute;inset:0;display:grid;place-items:center;text-align:center;pointer-events:none;color:#f5f3ef}
+.ov b{display:block;font-size:20px;text-shadow:0 2px 8px rgba(0,0,0,.6)}
+.ov small{color:#cfe8d6;font-size:13px}
+.pad{display:grid;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(2,48px);gap:6px}
+.pad button{border:0;border-radius:12px;background:var(--panel);color:var(--ink);font-size:20px;cursor:pointer}
+.pad button:active{background:var(--panel2)}
+.pad .u{grid-column:2}.pad .l{grid-column:1;grid-row:2}.pad .d{grid-column:2;grid-row:2}.pad .r{grid-column:3;grid-row:2}
+.foot{justify-content:space-between;align-items:center}
+.cover canvas{border-radius:0}.cover .ov{display:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">スネーク<small>スワイプか矢印で向きを変える</small></div>
+    <div class="acts">
+      <button class="b" id="pause" type="button">一時停止</button>
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="wrap" id="wrap"><canvas id="cv" aria-label="スネークの画面"></canvas><div class="ov" id="ov"></div></div></div></div>
+  <div class="foot">
+    <div class="chips"><span class="chip">長さ <b id="len">3</b></span><span class="chip">ベスト <b id="best">0</b></span></div>
+    <div class="pad" aria-label="向きのボタン"><button class="u" type="button" aria-label="上" data-d="up">▲</button><button class="l" type="button" aria-label="左" data-d="left">◀</button><button class="d" type="button" aria-label="下" data-d="down">▼</button><button class="r" type="button" aria-label="右" data-d="right">▶</button></div>
+  </div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const N = 20
+const cv = K.$('#cv'), ctx = cv.getContext('2d'), ov = K.$('#ov'), st = K.$('#st')
+const DIR = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }
+let S = null, raf = 0, last = 0, set = { speed: 2, walls: true }
+function fit() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1
+  cv.width = Math.round(r.width * d)
+  cv.height = Math.round(r.height * d)
+}
+addEventListener('resize', () => { fit(); S && render() })
+function spawnFood() {
+  const free = []
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!S.body.some(([a, b]) => a === x && b === y)) free.push([x, y])
+  S.food = free[K.rand(free.length)]
+  S.gold = Math.random() < 0.12
+}
+function reset() {
+  S = { body: [[8, 10], [7, 10], [6, 10]], dir: 'right', queue: [], food: null, gold: false, alive: true, started: false, paused: false, grow: 0, eaten: 0 }
+  spawnFood()
+  K.$('#len').textContent = S.body.length
+  K.$('#best').textContent = K.getBest('len' + set.speed) || 0
+  ov.innerHTML = '<div><b>タップかスワイプでスタート</b><small>えさを食べると長くなります</small></div>'
+  render()
+}
+function turn(d) {
+  if (!S || !S.alive) return
+  if (!S.started) { S.started = true; ov.innerHTML = ''; S.queue.push(d); loop(); return }
+  const lastD = S.queue.length ? S.queue[S.queue.length - 1] : S.dir
+  const [ax, ay] = DIR[lastD], [bx, by] = DIR[d]
+  if (ax + bx === 0 && ay + by === 0) return // 真うしろには曲がれない
+  if (S.queue.length < 3) S.queue.push(d)
+}
+function step() {
+  if (S.queue.length) {
+    const d = S.queue.shift(), [ax, ay] = DIR[S.dir], [bx, by] = DIR[d]
+    if (!(ax + bx === 0 && ay + by === 0)) S.dir = d
+  }
+  const [dx, dy] = DIR[S.dir]
+  let [x, y] = S.body[0]
+  x += dx; y += dy
+  if (!set.walls) { x = (x + N) % N; y = (y + N) % N }
+  const hitWall = x < 0 || y < 0 || x >= N || y >= N
+  const tail = S.grow ? null : S.body[S.body.length - 1]
+  const hitSelf = S.body.some(([a, b]) => a === x && b === y && !(tail && tail[0] === a && tail[1] === b))
+  if (hitWall || hitSelf) return die()
+  S.body.unshift([x, y])
+  if (S.food && x === S.food[0] && y === S.food[1]) {
+    S.grow += S.gold ? 3 : 1
+    S.eaten++
+    K.sfx('place')
+    if (navigator.vibrate) navigator.vibrate(10)
+    spawnFood()
+  }
+  if (S.grow) S.grow--
+  else S.body.pop()
+  K.$('#len').textContent = S.body.length
+}
+async function die() {
+  S.alive = false
+  if (navigator.vibrate) navigator.vibrate([30, 40, 30])
+  render()
+  const rec = K.best('len' + set.speed, S.body.length)
+  K.$('#best').textContent = rec.best
+  await K.sleep(500)
+  const r = await K.dialog({ end: true, title: 'ぶつかりました', big: `長さ ${S.body.length}`, body: `<p>${rec.isNew && rec.prev != null ? 'ベスト更新！' : `ベスト ${rec.best}`}</p>`, buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '見る', value: null }] })
+  if (r) reset()
+}
+const SPEED = { 1: 160, 2: 115, 3: 80 }
+function loop(t = performance.now()) {
+  cancelAnimationFrame(raf)
+  const tick = (now) => {
+    if (!S.alive || S.paused) return
+    const iv = Math.max(55, SPEED[set.speed] - S.eaten * 1.2)
+    if (now - last >= iv) { last = now; step() }
+    render()
+    if (S.alive) raf = requestAnimationFrame(tick)
+  }
+  last = t
+  raf = requestAnimationFrame(tick)
+}
+function render() {
+  const w = cv.width, h = cv.height, c = w / N
+  ctx.fillStyle = '#14251b'
+  ctx.fillRect(0, 0, w, h)
+  ctx.fillStyle = '#18301f'
+  for (let y = 0; y < N; y++) for (let x = (y % 2); x < N; x += 2) ctx.fillRect(x * c, y * c, c, c)
+  if (set.walls) { ctx.strokeStyle = 'rgba(255,255,255,.12)'; ctx.lineWidth = c * 0.12; ctx.strokeRect(0, 0, w, h) }
+  // えさ
+  if (S.food) {
+    const [fx, fy] = S.food
+    ctx.fillStyle = S.gold ? '#ffd23f' : '#ff5d4a'
+    ctx.beginPath(); ctx.arc((fx + 0.5) * c, (fy + 0.55) * c, c * 0.36, 0, 7); ctx.fill()
+    ctx.fillStyle = '#5ec26a'
+    ctx.beginPath(); ctx.ellipse((fx + 0.62) * c, (fy + 0.2) * c, c * 0.16, c * 0.08, -0.6, 0, 7); ctx.fill()
+  }
+  // へび
+  const n = S.body.length
+  S.body.forEach(([x, y], i) => {
+    const k = 1 - i / Math.max(n, 8) * 0.45
+    ctx.fillStyle = `rgb(${Math.round(120 * k + 40)},${Math.round(220 * k)},${Math.round(130 * k + 30)})`
+    const pad = c * (i === 0 ? 0.04 : 0.1)
+    ctx.beginPath()
+    ctx.roundRect(x * c + pad, y * c + pad, c - 2 * pad, c - 2 * pad, c * 0.3)
+    ctx.fill()
+  })
+  // 目
+  const [hx, hy] = S.body[0], [dx, dy] = DIR[S.dir]
+  ctx.fillStyle = S.alive ? '#0b1a10' : '#7a1d14'
+  for (const s of [-1, 1]) {
+    const ex = (hx + 0.5 + dx * 0.18 + dy * s * 0.2) * c, ey = (hy + 0.5 + dy * 0.18 + dx * s * 0.2) * c
+    ctx.beginPath(); ctx.arc(ex, ey, c * 0.09, 0, 7); ctx.fill()
+  }
+}
+K.swipe(K.$('#wrap'), turn)
+K.$('#wrap').addEventListener('click', () => { if (S && !S.started) turn(S.dir) })
+document.querySelectorAll('.pad button').forEach((b) => b.addEventListener('click', () => turn(b.dataset.d)))
+K.$('#pause').onclick = () => {
+  if (!S || !S.started || !S.alive) return
+  S.paused = !S.paused
+  K.$('#pause').textContent = S.paused ? '再開' : '一時停止'
+  ov.innerHTML = S.paused ? '<div><b>一時停止中</b></div>' : ''
+  if (!S.paused) loop()
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && S && S.started && S.alive && !S.paused) K.$('#pause').click() })
+async function newGame(first) {
+  const s = await K.setup({ title: first ? 'スネーク' : '新しく始める', fields: [{ key: 'speed', label: 'はやさ', choices: [[1, 'ゆっくり'], [2, 'ふつう'], [3, 'はやい']], def: 2 }, { key: 'walls', label: 'かべ', choices: [[true, 'ぶつかる'], [false, '通りぬける']], def: true }], note: first ? 'へびを動かしてえさを食べると、どんどん長くなります。かべや自分の体にぶつかったら終わり。' : null })
+  if (s) set = s
+  cancelAnimationFrame(raf)
+  reset()
+}
+K.$('#new').onclick = () => newGame(false)
+K.$('#help').onclick = () => K.help('スネークの遊び方', `<ul><li>へびは止まらずに進みます。スワイプ、下のボタン、矢印キーで向きを変えます。</li><li>赤いえさを食べると1つ、金色のえさは3つ長くなります。食べるほど少しずつ速くなります。</li><li>かべや自分の体にぶつかったら終わり。「通りぬける」にすると、かべの反対側から出てきます。</li></ul>`)
+fit()
+if (K.cover) {
+  reset()
+  S.body = [[12, 7], [11, 7], [10, 7], [9, 7], [9, 8], [9, 9], [10, 9], [11, 9], [12, 9], [13, 9], [13, 10], [13, 11], [12, 11], [11, 11]]
+  S.food = [15, 7]
+  S.dir = 'right'
+  ov.innerHTML = ''
+  render()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

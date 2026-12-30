@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>神経衰弱</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--back1:#2f5d8a;--back2:#1f3f61}
+.bd{display:grid;gap:2.2%;width:min(100cqw,calc(100cqh * var(--cw) / var(--ch) * .74));aspect-ratio:calc(var(--cw) * .74)/var(--ch)}
+.cd{position:relative;border:0;padding:0;background:none;perspective:600px;cursor:pointer}
+.cd .in{position:absolute;inset:0;transition:transform .35s cubic-bezier(.2,.7,.2,1);transform-style:preserve-3d}
+.cd.up .in,.cd.got .in{transform:rotateY(180deg)}
+.cd .f,.cd .k{position:absolute;inset:0;border-radius:10px;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:grid;place-items:center}
+.cd .k{background:repeating-linear-gradient(45deg,var(--back1) 0 6px,var(--back2) 6px 12px);box-shadow:inset 0 0 0 3px #f3ead8,0 3px 6px rgba(0,0,0,.35)}
+.cd .f{transform:rotateY(180deg);background:#fbf7ee;box-shadow:0 3px 6px rgba(0,0,0,.35);font-size:min(calc(100cqw / var(--cw) * .5),46px)}
+.cd.got .f{background:#e7f6ea}
+.cd.got.p2 .f{background:#e6effc}
+.cd.got{opacity:.82;cursor:default}
+.cd:focus-visible .k{outline:3px solid var(--hot);outline-offset:2px}
+.sc{display:flex;gap:8px}
+.sc .chip{font-size:15px}
+.cover .bd{position:absolute;left:0;top:50%;transform:translateY(-50%);width:100cqw;padding:12px}
+.cover body{background:#16273a}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="bd" id="bd" aria-label="カード"></div></div>
+  <div class="foot sc" id="sc"></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const PICS = ['🍎', '🍌', '🍇', '🍓', '🍒', '🍑', '🍍', '🥝', '🥕', '🌽', '🍄', '🌸', '🌻', '🐟', '🐱', '🐶', '🐼', '🦊', '🐸', '🐧']
+const SIZES = { 8: [4, 4], 10: [4, 5], 15: [5, 6] }
+const bd = K.$('#bd'), st = K.$('#st'), sc = K.$('#sc')
+let S = null, timer = 0
+const elapsed = () => (S.started ? ((S.ended || performance.now()) - S.started) / 1000 : 0)
+function scoreBar() {
+  const { set } = S
+  if (set.mode === 'solo') sc.innerHTML = `<span class="chip">めくった回数 <b>${S.turns}</b></span><span class="chip">⏱ <b id="tm">${K.clock(elapsed())}</b></span>`
+  else sc.innerHTML = `<span class="chip${S.turn === 0 ? ' on' : ''}">${set.mode === 'two' ? 'ひとり目' : 'あなた'} <b>${S.score[0]}</b></span><span class="chip${S.turn === 1 ? ' on' : ''}">${set.mode === 'two' ? 'ふたり目' : 'CPU'} <b>${S.score[1]}</b></span>`
+}
+function draw() {
+  ;[...bd.children].forEach((e, i) => {
+    e.classList.toggle('up', S.up.includes(i))
+    e.classList.toggle('got', S.got[i] != null)
+    e.classList.toggle('p2', S.got[i] === 1)
+    e.setAttribute('aria-label', S.got[i] != null || S.up.includes(i) ? `${S.cards[i]}` : 'うら向きのカード')
+  })
+  scoreBar()
+  if (S.over) return
+  if (S.set.mode === 'solo') st.innerHTML = '同じ絵を2枚そろえる<small>カードをタップしてめくる</small>'
+  else if (S.set.mode === 'two') st.innerHTML = `${S.turn === 0 ? 'ひとり目' : 'ふたり目'}の番<small>そろったら続けてめくれます</small>`
+  else st.innerHTML = S.turn === 0 ? 'あなたの番<small>そろったら続けてめくれます</small>' : 'コンピュータの番…'
+}
+async function flip(i) {
+  if (!S || S.busy || S.over || S.got[i] != null || S.up.includes(i)) return
+  if (S.set.mode === 'cpu' && S.turn === 1 && !S.cpuFlip) return
+  if (!S.started) { S.started = performance.now(); timer = setInterval(() => { const t = K.$('#tm'); if (t) t.textContent = K.clock(elapsed()) }, 500) }
+  S.up.push(i)
+  S.seen.set(i, S.cards[i])
+  draw()
+  if (S.up.length < 2) return
+  S.busy = true
+  S.turns++
+  const [a, b] = S.up
+  await K.sleep(S.cards[a] === S.cards[b] ? 380 : 900)
+  if (S.cards[a] === S.cards[b]) {
+    S.got[a] = S.got[b] = S.turn
+    S.score[S.turn]++
+    S.seen.delete(a)
+    S.seen.delete(b)
+  } else if (S.set.mode !== 'solo') S.turn = 1 - S.turn
+  S.up = []
+  S.busy = false
+  draw()
+  if (S.got.every((g) => g != null)) return end()
+  if (S.set.mode === 'cpu' && S.turn === 1) cpuTurn()
+}
+async function cpuTurn() {
+  await K.sleep(600)
+  // 覚えている確率は強さしだい
+  const mem = S.set.level === 1 ? 0.3 : S.set.level === 2 ? 0.65 : 0.95
+  const known = [...S.seen.entries()].filter(([i]) => S.got[i] == null && Math.random() < mem)
+  const hidden = S.cards.map((_, i) => i).filter((i) => S.got[i] == null)
+  let a = -1, b = -1
+  for (let x = 0; x < known.length && a < 0; x++) for (let y = x + 1; y < known.length; y++) if (known[x][1] === known[y][1]) { a = known[x][0]; b = known[y][0]; break }
+  S.cpuFlip = true
+  if (a < 0) {
+    const unknown = hidden.filter((i) => !S.seen.has(i))
+    a = (unknown.length ? unknown : hidden)[K.rand((unknown.length ? unknown : hidden).length)]
+    await flip(a)
+    await K.sleep(550)
+    const pair = known.find(([i, v]) => i !== a && v === S.cards[a])
+    const rest = hidden.filter((i) => i !== a && !S.seen.has(i))
+    b = pair ? pair[0] : (rest.length ? rest : hidden.filter((i) => i !== a))[K.rand((rest.length ? rest : hidden.filter((i) => i !== a)).length)]
+    S.cpuFlip = true
+    await flip(b)
+  } else {
+    await flip(a)
+    await K.sleep(500)
+    S.cpuFlip = true
+    await flip(b)
+  }
+  S.cpuFlip = false
+}
+async function end() {
+  S.over = true
+  S.ended = performance.now()
+  clearInterval(timer)
+  let title, big, body
+  if (S.set.mode === 'solo') {
+    const rec = K.best('turns' + S.set.pairs, S.turns, (a, b) => a < b)
+    title = 'ぜんぶそろいました！'; big = `${S.turns}回`; body = `<p>${K.clock(elapsed())}・${rec.isNew && rec.prev != null ? 'めくった回数の自己ベスト更新！' : `いちばん少ない記録 ${rec.best}回`}</p>`
+  } else {
+    const [x, y] = S.score
+    title = x === y ? '引き分け' : S.set.mode === 'two' ? `${x > y ? 'ひとり目' : 'ふたり目'}の勝ち` : x > y ? 'あなたの勝ち！' : 'コンピュータの勝ち'
+    big = `${x} − ${y}`; body = '<p>そろえた組の数</p>'
+  }
+  st.innerHTML = `${title}<small>${big}</small>`
+  draw()
+  await K.sleep(400)
+  const r = await K.dialog({ end: true, title, big, body, buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '見る', value: null }] })
+  if (r) start(S.set)
+}
+function start(set) {
+  clearInterval(timer)
+  const [cw, ch] = SIZES[set.pairs]
+  const pics = K.shuffle(PICS.slice()).slice(0, set.pairs)
+  const cards = K.shuffle([...pics, ...pics])
+  S = { set, cards, up: [], got: new Array(cards.length).fill(null), seen: new Map(), score: [0, 0], turn: 0, turns: 0, busy: false, over: false, started: 0, ended: 0, cpuFlip: false }
+  bd.style.setProperty('--cw', cw)
+  bd.style.setProperty('--ch', ch)
+  bd.style.gridTemplateColumns = `repeat(${cw},minmax(0,1fr))`
+  bd.style.gridTemplateRows = `repeat(${ch},minmax(0,1fr))`
+  bd.innerHTML = ''
+  cards.forEach((c, i) => {
+    const e = K.h('button', { class: 'cd', type: 'button', onclick: () => flip(i) })
+    e.innerHTML = `<span class="in"><span class="k"></span><span class="f">${c}</span></span>`
+    bd.append(e)
+  })
+  draw()
+}
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved,
+    title: first ? '神経衰弱' : '新しく始める',
+    fields: [
+      { key: 'mode', label: 'あそびかた', choices: [['solo', 'ひとりで'], ['cpu', 'CPUと'], ['two', 'ふたりで']], def: 'solo' },
+      { key: 'level', label: 'CPUの記憶力', choices: [[1, 'わすれっぽい'], [2, 'ふつう'], [3, 'すごい']], def: 2, when: (v) => v.mode === 'cpu' },
+      { key: 'pairs', label: 'カードの数', choices: [[8, '16枚'], [10, '20枚'], [15, '30枚']], def: 10 },
+    ],
+    note: first ? 'カードを2枚ずつめくって、同じ絵がそろえばもらえます。場所を覚えておくのがコツ。' : null,
+  })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set)
+  else if (first) start({ mode: 'solo', level: 2, pairs: 10 })
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  start(s.set); S = s; S.up = []; S.cards.forEach((c, i) => { const f = bd.children[i]?.querySelector('.f'); if (f) f.textContent = c }); if (S.started) { S.started = performance.now() - (s._el || 0); clearInterval(timer); timer = setInterval(() => { const t = K.$('#tm'); if (t) t.textContent = K.clock(elapsed()) }, 500) }; draw(); if (S.set.mode === 'cpu' && S.turn === 1) cpuTurn()
+}
+K.autosave(() => (S && !S.over && S.turns ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#help').onclick = () => K.help('神経衰弱の遊び方', `<ul><li>うら向きのカードを2枚めくります。同じ絵ならそろって、そのカードがもらえます。</li><li>ちがう絵なら、またうら向きに戻ります。どこに何があったかを覚えておきましょう。</li><li>CPUやふたりで遊ぶときは、そろえた人がもう一度めくれます。そろえた組が多いほうの勝ち。</li><li>ひとりのときは、少ない回数でそろえるのが目標です。</li></ul>`)
+if (K.cover) {
+  start({ mode: 'solo', level: 2, pairs: 15 })
+  bd.style.setProperty('--cw', 10); bd.style.setProperty('--ch', 3)
+  bd.style.gridTemplateColumns = 'repeat(10,minmax(0,1fr))'; bd.style.gridTemplateRows = 'repeat(3,minmax(0,1fr))'
+  S.up = [3, 17]
+  S.cards.forEach((c, i) => { if (S.cards.indexOf(c) !== i && i % 3 === 0) { S.got[i] = 0; S.got[S.cards.indexOf(c)] = 0 } })
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

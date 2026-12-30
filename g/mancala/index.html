@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>マンカラ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--wood:#8a5a32;--wood2:#6e4425;--pit:#3d2412}
+.mb{height:min(100cqh,calc(100cqw * 2.15));aspect-ratio:1/2.15;display:grid;grid-template-rows:1.15fr repeat(6,1fr) 1.15fr;grid-template-columns:1fr 1fr;gap:2.4%;padding:5%;border-radius:26px;background:linear-gradient(160deg,var(--wood),var(--wood2));box-shadow:var(--depth),inset 0 2px 0 rgba(255,255,255,.15)}
+.store{grid-column:1/3;border-radius:999px;background:var(--pit);box-shadow:inset 0 4px 10px rgba(0,0,0,.6);position:relative;display:flex;align-items:center;justify-content:space-between;padding:0 7%;gap:4%;overflow:hidden}
+.store .seeds{position:relative;flex:1;height:70%}
+.pit{position:relative;border:0;padding:0;border-radius:50%;background:var(--pit);box-shadow:inset 0 4px 10px rgba(0,0,0,.6);cursor:pointer}
+.pit[disabled]{cursor:default}
+.pit.can{box-shadow:inset 0 4px 10px rgba(0,0,0,.6),0 0 0 3px var(--hot)}
+.pit.hot{background:#5b3519}
+.pit:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.seeds{position:absolute;inset:16%}
+.sd{position:absolute;width:24%;aspect-ratio:1;border-radius:50%;box-shadow:inset -2px -2px 3px rgba(0,0,0,.35),inset 1px 1px 2px rgba(255,255,255,.5)}
+.store .sd{width:auto;height:30%}
+.n{position:absolute;right:-2px;bottom:-2px;min-width:26px;height:26px;border-radius:13px;background:#f5f1e8;color:#141416;font-weight:800;font-size:14px;line-height:26px;text-align:center;padding:0 5px;font-variant-numeric:tabular-nums}
+.store .lab{font-size:12px;font-weight:700;color:#e7cfae;line-height:1.2;flex:none;width:58px}
+.store .n{position:static;min-width:40px;height:40px;line-height:40px;border-radius:20px;font-size:20px}
+.pit.drop{animation:dp .16s ease}
+@keyframes dp{50%{transform:scale(1.07)}}
+.cover .mb{position:absolute;left:0;top:50%;transform:translateY(-50%);width:100cqw;height:auto;border-radius:0}
+.cover body{background:#1a120c}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="mb" id="mb" aria-label="マンカラの盤"></div></div>
+  <div></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+// 穴: 0〜5 = 下側の人（先手）の穴、6 = 先手のゴール、7〜12 = 後手の穴、13 = 後手のゴール
+const COLORS = ['#e9c46a', '#f4a261', '#e76f51', '#2a9d8f', '#8ecae6', '#cdb4db', '#f1faee']
+const mb = K.$('#mb'), st = K.$('#st')
+let S = null
+const sideOf = (i) => (i <= 6 ? 0 : 1)
+const storeOf = (side) => (side === 0 ? 6 : 13)
+const pitsOf = (side) => (side === 0 ? [0, 1, 2, 3, 4, 5] : [7, 8, 9, 10, 11, 12])
+/** 種をまく。戻り値: {b, again, last} */
+function sow(b0, i) {
+  const b = b0.slice(), side = sideOf(i)
+  let n = b[i], j = i
+  b[i] = 0
+  const path = []
+  while (n > 0) {
+    j = (j + 1) % 14
+    if (j === storeOf(1 - side)) continue
+    b[j]++
+    n--
+    path.push(j)
+  }
+  let cap = null
+  if (j !== storeOf(side) && sideOf(j) === side && b[j] === 1 && b[12 - j] > 0) {
+    cap = 12 - j
+    b[storeOf(side)] += b[12 - j] + 1
+    b[12 - j] = 0
+    b[j] = 0
+  }
+  return { b, again: j === storeOf(side), path, cap, last: j }
+}
+function finished(b) { return pitsOf(0).every((i) => !b[i]) || pitsOf(1).every((i) => !b[i]) }
+function sweep(b) {
+  const nb = b.slice()
+  for (const side of [0, 1]) for (const i of pitsOf(side)) { nb[storeOf(side)] += nb[i]; nb[i] = 0 }
+  return nb
+}
+// ── コンピュータ ──
+function search(b, side, d, a, beta) {
+  if (finished(b)) { const f = sweep(b); return (f[storeOf(side)] - f[storeOf(1 - side)]) * 100 }
+  if (d === 0) return (b[storeOf(side)] - b[storeOf(1 - side)]) * 100 + (pitsOf(side).reduce((s, i) => s + b[i], 0) - pitsOf(1 - side).reduce((s, i) => s + b[i], 0)) * 10
+  for (const i of pitsOf(side)) {
+    if (!b[i]) continue
+    const r = sow(b, i)
+    const v = r.again ? search(r.b, side, d - 1, a, beta) : -search(r.b, 1 - side, d - 1, -beta, -a)
+    if (v > a) a = v
+    if (a >= beta) break
+  }
+  return a
+}
+function cpuMove(b, side, level) {
+  const depth = level === 1 ? 1 : level === 2 ? 5 : 10
+  const noise = level === 1 ? 300 : level === 2 ? 30 : 0
+  let best = -1, bv = -Infinity
+  for (const i of pitsOf(side).slice().reverse()) {
+    if (!b[i]) continue
+    const r = sow(b, i)
+    const v = (r.again ? search(r.b, side, depth - 1, -Infinity, Infinity) : -search(r.b, 1 - side, depth - 1, -Infinity, Infinity)) + Math.random() * noise
+    if (v > bv) { bv = v; best = i }
+  }
+  return best
+}
+
+// ── 画面 ──
+// 縦長の盤: 上=後手のゴール、左の列=先手の穴（上から0〜5）、右の列=後手の穴（上から12〜7）、下=先手のゴール
+const els = {}
+function seedLayout(n, k) {
+  // 種の置き場所（いつも同じ並びになるように）
+  const out = []
+  for (let s = 0; s < Math.min(n, 30); s++) {
+    const a = s * 2.399 + k, r = 0.5 * Math.sqrt((s + 0.5) / Math.max(n, 1))
+    out.push([50 + Math.cos(a) * r * 80, 50 + Math.sin(a) * r * 80])
+  }
+  return out
+}
+function build() {
+  mb.innerHTML = ''
+  const mk = (i, store) => {
+    const e = store ? K.h('div', { class: 'store' }) : K.h('button', { class: 'pit', type: 'button', onclick: () => tap(i) })
+    e.append(K.h('div', { class: 'seeds' }), K.h('span', { class: 'n' }, '0'))
+    if (store) e.prepend(K.h('span', { class: 'lab' }))
+    els[i] = e
+    return e
+  }
+  mb.append(mk(13, true))
+  for (let r = 0; r < 6; r++) { mb.append(mk(r, false)); mb.append(mk(12 - r, false)) }
+  mb.append(mk(6, true))
+}
+build()
+const human = () => S.set.mode === 'two' || S.turn === S.you
+const who = (side) => S.set.mode === 'two' ? (side === 0 ? '左（先手）' : '右（後手）') : side === S.you ? 'あなた' : 'あいて'
+function draw(hot = -1) {
+  const b = S.b
+  const can = human() && !S.busy && !S.over ? pitsOf(S.turn).filter((i) => b[i]) : []
+  for (let i = 0; i < 14; i++) {
+    const e = els[i], sd = e.querySelector('.seeds')
+    if (sd.childElementCount !== Math.min(b[i], 30)) {
+      sd.innerHTML = ''
+      if (i === 6 || i === 13) {
+        for (let s = 0; s < Math.min(b[i], 30); s++) sd.append(K.h('span', { class: 'sd', style: { left: `${(s * 37) % 92}%`, top: `${((s * 53) % 70) + 4}%`, aspectRatio: '1', background: COLORS[(s * 3 + i) % COLORS.length] } }))
+      } else for (const [x, y] of seedLayout(b[i], i)) sd.append(K.h('span', { class: 'sd', style: { left: `${x - 12}%`, top: `${y - 12}%`, background: COLORS[(Math.round(x * 7 + y * 3)) % COLORS.length] } }))
+    }
+    e.querySelector('.n').textContent = b[i]
+    if (i !== 6 && i !== 13) {
+      e.classList.toggle('can', can.includes(i))
+      e.disabled = !can.includes(i)
+      e.setAttribute('aria-label', `${who(sideOf(i))}の穴 ${b[i]}個`)
+      e.classList.toggle('hot', i === hot)
+      if (i === hot) { e.classList.remove('drop'); void e.offsetWidth; e.classList.add('drop') }
+    } else { const lab = e.querySelector('.lab'); if (lab) lab.innerHTML = `${who(i === 6 ? 0 : 1)}<br>のゴール` }
+  }
+  if (S.over) return
+  st.innerHTML = S.busy && !human() ? 'コンピュータの番…<small>種をまいています</small>' : human() ? `${S.set.mode === 'two' ? who(S.turn) + 'の番' : 'あなたの番'}<small>光っている穴をタップして種をまく</small>` : 'コンピュータの番…'
+}
+function tap(i) {
+  if (!S || S.busy || S.over || !human() || sideOf(i) !== S.turn || !S.b[i]) return
+  play(i)
+}
+async function play(i) {
+  S.busy = true
+  S.moved = true
+  const r = sow(S.b, i)
+  // 1粒ずつ見せる
+  const b = S.b.slice()
+  b[i] = 0
+  S.b = b
+  draw()
+  for (const j of r.path) {
+    await K.sleep(r.path.length > 14 ? 50 : 110)
+    S.b[j]++
+    draw(j)
+  }
+  if (r.cap != null) {
+    await K.sleep(250)
+    K.toast(`向かいの穴の${S.b[r.cap]}個を取りました`)
+  }
+  S.b = r.b
+  if (r.again && !finished(S.b)) K.toast('ゴールにぴったり！ もう一度')
+  else S.turn = 1 - S.turn
+  S.busy = false
+  draw()
+  if (finished(S.b)) return end()
+  next()
+}
+async function next() {
+  if (human()) return
+  S.busy = true
+  draw()
+  await K.sleep(550)
+  const i = cpuMove(S.b, S.turn, S.set.level)
+  S.busy = false
+  play(i)
+}
+async function end() {
+  S.over = true
+  S.b = sweep(S.b)
+  draw()
+  const a = S.b[6], c = S.b[13]
+  let title
+  if (a === c) title = '引き分け'
+  else if (S.set.mode === 'two') title = `${a > c ? '左（先手）' : '右（後手）'}の勝ち`
+  else title = (a > c) === (S.you === 0) ? 'あなたの勝ち！' : 'コンピュータの勝ち'
+  st.innerHTML = `${title}<small>${a} − ${c}</small>`
+  await K.sleep(500)
+  const r = await K.dialog({ end: true, title, big: S.set.mode === 'two' || S.you === 0 ? `${a} − ${c}` : `${c} − ${a}`, body: '<p>残っていた種は、それぞれのゴールに入りました。</p>', buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '盤を見る', value: null }] })
+  if (r) start(S.set)
+}
+function start(set) {
+  const b = new Array(14).fill(4)
+  b[6] = b[13] = 0
+  S = { b, turn: 0, set, you: set.mode === 'cpu' ? (K.youFirst(set) ? 0 : 1) : 0, busy: false, over: false }
+  for (const e of Object.values(els)) e.querySelector('.seeds').innerHTML = ''
+  draw()
+  next()
+}
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved, title: first ? 'マンカラ' : '新しく始める', fields: K.VS, note: first ? '自分の穴から種をまいて、ゴールに多く集めたほうが勝ち。あなたは左の列と下のゴールです。' : null })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set)
+  else if (first) start({ mode: 'cpu', level: 2, side: 'first' })
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  S = s; for (const e of Object.values(els)) e.querySelector('.seeds').innerHTML = ''; draw(); next()
+}
+K.autosave(() => (S && !S.over && S.moved ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#help').onclick = () => K.help('マンカラの遊び方', `<ul>
+<li>自分の側の穴をひとつ選ぶと、中の種を全部取って、となりの穴から1粒ずつ反時計回りにまきます（相手のゴールは飛ばします）。</li>
+<li>最後の1粒が自分のゴールに入ったら、もう一度続けて遊べます。</li>
+<li>最後の1粒が自分の側の空の穴に入り、向かいの相手の穴に種があれば、両方まとめて自分のゴールに入ります。</li>
+<li>どちらかの側の穴が全部空になったら終わり。残りの種はそれぞれのゴールに入り、ゴールの種が多いほうの勝ちです。</li>
+<li>先手は左の列と下のゴール、後手は右の列と上のゴールです。</li></ul>`)
+if (K.cover) {
+  start({ mode: 'two', level: 2, side: 'first' })
+  S.b = [3, 6, 2, 5, 7, 4, 9, 5, 6, 4, 3, 8, 6, 8]
+  S.over = true
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

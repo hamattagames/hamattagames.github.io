@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>金魚すくい</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+/* 夏祭りの夜。水色のたらいに金魚。紙のポイで、やぶれる前にすくう */
+.box{position:relative;width:min(100cqw,calc(100cqh * .78));aspect-ratio:3/3.85}
+canvas{display:block;width:100%;height:100%;touch-action:none;border-radius:28px;box-shadow:var(--depth)}
+.poi{display:inline-flex;gap:4px}
+.poi i{width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:inset 0 0 0 2px #e3485a;display:inline-block}
+.poi i.gone{background:none;box-shadow:inset 0 0 0 2px var(--line)}
+.fish{display:inline-block;width:10px;height:10px;border-radius:50%}
+.cover canvas{border-radius:0;box-shadow:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="box"><canvas id="cv" aria-label="金魚のたらい。指を置くとポイが水に入り、はなすとすくいます"></canvas></div></div>
+  <div class="foot chips">
+    <span class="chip poi" id="pois" aria-label="のこりのポイ"></span>
+    <span class="chip">点数 <b id="sc">0</b></span>
+    <span class="chip"><i class="fish" style="background:#ff5a36"></i><b id="na">0</b> <i class="fish" style="background:#22232b;box-shadow:inset 0 0 0 1px #777"></i><b id="nk">0</b> <i class="fish" style="background:#ffcf3f"></i><b id="ng">0</b></span>
+  </div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const cv = K.$('#cv'), st = K.$('#st'), c = cv.getContext('2d')
+const W = 300, H = 385
+const TUB = { x: 14, y: 14, w: W - 28, h: H - 28, r: 34 }
+const TYPES = {
+  aka: { col: ['#ff6a3d', '#e8381f'], size: [13, 17], speed: [26, 40], pts: 1, wt: 0.13, odds: 0.58 },
+  chibi: { col: ['#ff8a5c', '#f0502e'], size: [9, 11], speed: [34, 48], pts: 1, wt: 0.07, odds: 0.22 },
+  kuro: { col: ['#3a3b46', '#121217'], size: [16, 19], speed: [18, 28], pts: 2, wt: 0.24, odds: 0.17 },
+  kin: { col: ['#ffe27a', '#f0a81c'], size: [12, 14], speed: [48, 62], pts: 5, wt: 0.1, odds: 0.03 },
+}
+const R0 = 30
+let S = null, scale = 1, raf = 0, last = 0
+
+const rnd = (a, b) => a + Math.random() * (b - a)
+function fish(type) {
+  if (!type) {
+    let x = Math.random(), t
+    for (t in TYPES) { x -= TYPES[t].odds; if (x <= 0) break }
+    type = t
+  }
+  const T = TYPES[type]
+  const a = Math.random() * Math.PI * 2
+  return { type, x: rnd(TUB.x + 40, TUB.x + TUB.w - 40), y: rnd(TUB.y + 40, TUB.y + TUB.h - 40), a, want: a, sp: rnd(...T.speed), size: rnd(...T.size), ph: Math.random() * 9, spot: type === 'aka' && Math.random() < 0.45, flee: 0 }
+}
+function fit() {
+  const r = cv.getBoundingClientRect()
+  const dpr = Math.min(2, devicePixelRatio || 1)
+  cv.width = Math.round(r.width * dpr)
+  cv.height = Math.round(r.height * dpr)
+  scale = cv.width / W
+}
+addEventListener('resize', () => { fit(); draw(0) })
+
+function newGame() {
+  S = { fish: Array.from({ length: 13 }, () => fish()), poi: null, pois: 3, score: 0, caught: { aka: 0, chibi: 0, kuro: 0, kin: 0 }, over: false, t: 0, ripples: [], tear: 0 }
+  if (!S.fish.some((f) => f.type === 'kin')) S.fish.push(fish('kin'))
+  hud()
+}
+function hud() {
+  K.$('#pois').replaceChildren(...[0, 1, 2].map((i) => K.h('i', { class: i < S.pois ? '' : 'gone' })))
+  K.$('#sc').textContent = S.score
+  K.$('#na').textContent = S.caught.aka + S.caught.chibi
+  K.$('#nk').textContent = S.caught.kuro
+  K.$('#ng').textContent = S.caught.kin
+  const best = K.getBest('score')
+  st.innerHTML = S.over ? `おしまい<small>${S.score}点</small>` : S.poi ? `すくっています…<small>はなすと持ち上げます</small>` : `ポイを水に入れる<small>${best != null ? `ベスト ${best}点` : '指を置くと水に入り、はなすとすくいます'}</small>`
+}
+
+// 指の位置（たらいの座標）
+const at = (e) => {
+  const r = cv.getBoundingClientRect()
+  return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H]
+}
+const inTub = (x, y) => x > TUB.x + 6 && x < TUB.x + TUB.w - 6 && y > TUB.y + 6 && y < TUB.y + TUB.h - 6
+cv.addEventListener('pointerdown', (e) => {
+  if (!S || S.over || S.poi || S.tear > 0 || document.querySelector('.dlg')) return
+  const [x, y] = at(e)
+  if (!inTub(x, y)) return
+  try { cv.setPointerCapture(e.pointerId) } catch { /* つかめない指でも続ける */ }
+  S.poi = { x, y, tx: x, ty: y, dur: S.dur ?? 1, sp: 0 }
+  S.ripples.push({ x, y, r: 6, a: 0.9 })
+  K.sfx('ui')
+  hud()
+})
+cv.addEventListener('pointermove', (e) => {
+  if (!S?.poi) return
+  const [x, y] = at(e)
+  S.poi.tx = Math.max(TUB.x + 8, Math.min(TUB.x + TUB.w - 8, x))
+  S.poi.ty = Math.max(TUB.y + 8, Math.min(TUB.y + TUB.h - 8, y))
+})
+const up = () => S?.poi && lift()
+cv.addEventListener('pointerup', up)
+cv.addEventListener('pointercancel', up)
+
+/** 持ち上げる。ポイの上にいる金魚をすくう。重いと紙がやぶれる */
+function lift() {
+  const p = S.poi
+  S.poi = null
+  const got = S.fish.filter((f) => Math.hypot(f.x - p.x, f.y - p.y) < R0 * 0.82).sort((a, b) => TYPES[a.type].wt - TYPES[b.type].wt)
+  let dur = p.dur - 0.05
+  const kept = []
+  for (const f of got) {
+    dur -= TYPES[f.type].wt
+    if (dur <= 0) break
+    kept.push(f)
+  }
+  for (const f of kept) {
+    S.fish.splice(S.fish.indexOf(f), 1)
+    S.caught[f.type]++
+    S.score += TYPES[f.type].pts
+  }
+  if (kept.length) {
+    K.sfx('place')
+    S.flash = { x: p.x, y: p.y, n: kept.reduce((s, f) => s + TYPES[f.type].pts, 0), t: 0 }
+  }
+  S.ripples.push({ x: p.x, y: p.y, r: R0, a: 0.8 })
+  if (dur <= 0) tear(p)
+  else S.dur = dur
+  // 金魚がへったら、たらいにたす
+  while (S.fish.length < 9) S.fish.push(Object.assign(fish(), { x: TUB.x + TUB.w * (Math.random() < 0.5 ? 0.1 : 0.9), y: rnd(TUB.y + 60, TUB.y + TUB.h - 60) }))
+  hud()
+}
+function tear(p) {
+  S.pois--
+  S.dur = 1
+  S.tear = 0.9
+  S.torn = { x: p.x, y: p.y }
+  K.sfx('note')
+  K.toast(S.pois > 0 ? `ポイがやぶれました。のこり${S.pois}本` : 'ポイがやぶれました')
+  if (S.pois <= 0) setTimeout(end, 900)
+}
+async function end() {
+  S.over = true
+  hud()
+  const rec = K.best('score', S.score)
+  const n = S.caught.aka + S.caught.chibi + S.caught.kuro + S.caught.kin
+  const r = await K.dialog({
+    end: true,
+    mood: rec.isNew && S.score > 0 ? 'best' : 'end',
+    title: n ? `${n}匹すくいました` : 'おしまい',
+    big: `${S.score}点`,
+    body: `<p>赤 ${S.caught.aka + S.caught.chibi}匹・黒 ${S.caught.kuro}匹・金 ${S.caught.kin}匹。${rec.isNew && S.score > 0 ? 'ベスト更新！' : rec.best != null ? `ベストは ${rec.best}点。` : ''}</p>`,
+    buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: 'たらいを見る', value: null }],
+  })
+  if (r) newGame()
+}
+
+function step(dt) {
+  S.t += dt
+  const p = S.poi
+  if (p) {
+    const ox = p.x, oy = p.y
+    p.x += (p.tx - p.x) * Math.min(1, dt * 14)
+    p.y += (p.ty - p.y) * Math.min(1, dt * 14)
+    p.sp = Math.hypot(p.x - ox, p.y - oy) / Math.max(dt, 1e-3)
+    // 水の中にあるだけで少しずつ、速く動かすとたくさん、紙が弱る
+    p.dur -= dt * 0.035 + Math.max(0, p.sp - 25) * dt * 0.0016
+    if (p.dur <= 0) { S.poi = null; S.ripples.push({ x: p.x, y: p.y, r: R0, a: 0.8 }); tear(p); hud() }
+  }
+  if (S.tear > 0) S.tear -= dt
+  for (const f of S.fish) {
+    const T = TYPES[f.type]
+    f.ph += dt * (6 + f.sp / 8)
+    if (Math.random() < dt * 0.7) f.want = f.a + rnd(-1.4, 1.4)
+    // 壁をよける
+    const m = 34
+    let ax = 0, ay = 0
+    if (f.x < TUB.x + m) ax += 1
+    if (f.x > TUB.x + TUB.w - m) ax -= 1
+    if (f.y < TUB.y + m) ay += 1
+    if (f.y > TUB.y + TUB.h - m) ay -= 1
+    if (ax || ay) f.want = Math.atan2(ay, ax)
+    // 速く動くポイからは逃げる。じっとしていれば気にしない
+    if (p && p.sp > 70) {
+      const d = Math.hypot(f.x - p.x, f.y - p.y)
+      if (d < 75) { f.want = Math.atan2(f.y - p.y, f.x - p.x); f.flee = 0.8 }
+    }
+    let da = f.want - f.a
+    da = Math.atan2(Math.sin(da), Math.cos(da))
+    f.a += Math.max(-3, Math.min(3, da * 2.4)) * dt
+    f.flee = Math.max(0, f.flee - dt)
+    const sp = f.sp * (f.flee > 0 ? 2.3 : 1) * (0.75 + 0.25 * Math.sin(f.ph * 0.3))
+    f.x += Math.cos(f.a) * sp * dt
+    f.y += Math.sin(f.a) * sp * dt
+    f.x = Math.max(TUB.x + 12, Math.min(TUB.x + TUB.w - 12, f.x))
+    f.y = Math.max(TUB.y + 12, Math.min(TUB.y + TUB.h - 12, f.y))
+  }
+  for (const r of S.ripples) { r.r += dt * 60; r.a -= dt * 0.9 }
+  S.ripples = S.ripples.filter((r) => r.a > 0)
+  if (S.flash) { S.flash.t += dt; if (S.flash.t > 1) S.flash = null }
+}
+
+function rr(x, y, w, h, r) {
+  c.beginPath()
+  c.roundRect(x, y, w, h, r)
+}
+function drawFish(f) {
+  const T = TYPES[f.type]
+  const s = f.size
+  c.save()
+  c.translate(f.x, f.y)
+  c.rotate(f.a)
+  // かげ
+  c.fillStyle = 'rgba(0,30,60,.18)'
+  c.beginPath(); c.ellipse(-2, 6, s * 0.95, s * 0.45, 0, 0, 7); c.fill()
+  // しっぽ（ゆらゆら）
+  const w = Math.sin(f.ph) * 0.5
+  c.fillStyle = T.col[0]
+  c.globalAlpha = 0.85
+  c.beginPath()
+  c.moveTo(-s * 0.7, 0)
+  c.quadraticCurveTo(-s * 1.5, -s * 0.9 + w * s, -s * 2, -s * 0.7 + w * s * 1.4)
+  c.quadraticCurveTo(-s * 1.55, w * s, -s * 2, s * 0.7 + w * s * 1.4)
+  c.quadraticCurveTo(-s * 1.5, s * 0.9 + w * s, -s * 0.7, 0)
+  c.fill()
+  c.globalAlpha = 1
+  // からだ
+  const g = c.createLinearGradient(0, -s * 0.5, 0, s * 0.5)
+  g.addColorStop(0, T.col[0]); g.addColorStop(1, T.col[1])
+  c.fillStyle = g
+  c.beginPath(); c.ellipse(0, 0, s, s * 0.52, 0, 0, 7); c.fill()
+  if (f.spot) { c.fillStyle = 'rgba(255,255,255,.85)'; c.beginPath(); c.ellipse(-s * 0.15, -s * 0.12, s * 0.35, s * 0.22, 0.4, 0, 7); c.fill() }
+  if (f.type === 'kin') { c.fillStyle = 'rgba(255,255,255,.55)'; c.beginPath(); c.ellipse(s * 0.2, -s * 0.2, s * 0.45, s * 0.12, 0, 0, 7); c.fill() }
+  // ひれ
+  c.fillStyle = T.col[0]
+  c.globalAlpha = 0.7
+  c.beginPath(); c.ellipse(s * 0.1, s * 0.5, s * 0.35, s * 0.14, 0.7 + w * 0.3, 0, 7); c.fill()
+  c.beginPath(); c.ellipse(s * 0.1, -s * 0.5, s * 0.35, s * 0.14, -0.7 - w * 0.3, 0, 7); c.fill()
+  c.globalAlpha = 1
+  // 目（黒い出目金は大きな目）
+  const er = f.type === 'kuro' ? s * 0.2 : s * 0.11
+  const ey = f.type === 'kuro' ? s * 0.42 : s * 0.25
+  for (const sy of [-1, 1]) {
+    c.fillStyle = f.type === 'kuro' ? '#2c2d36' : '#fff'
+    c.beginPath(); c.arc(s * 0.62, sy * ey, er, 0, 7); c.fill()
+    c.fillStyle = '#111'
+    c.beginPath(); c.arc(s * 0.66, sy * ey, er * 0.55, 0, 7); c.fill()
+  }
+  c.restore()
+}
+function draw(dt) {
+  c.setTransform(scale, 0, 0, scale, 0, 0)
+  c.clearRect(0, 0, W, H)
+  // たらい
+  rr(0, 0, W, H, 44)
+  const rim = c.createLinearGradient(0, 0, 0, H)
+  rim.addColorStop(0, '#7cc7f0'); rim.addColorStop(1, '#3d8fd1')
+  c.fillStyle = rim; c.fill()
+  rr(TUB.x, TUB.y, TUB.w, TUB.h, TUB.r)
+  const wa = c.createLinearGradient(0, TUB.y, 0, TUB.y + TUB.h)
+  wa.addColorStop(0, '#2f9bd8'); wa.addColorStop(1, '#1b6fb8')
+  c.fillStyle = wa; c.fill()
+  c.save()
+  rr(TUB.x, TUB.y, TUB.w, TUB.h, TUB.r)
+  c.clip()
+  // 水の中のゆらめく光
+  const t = S ? S.t : 0
+  c.globalAlpha = 0.13
+  c.strokeStyle = '#fff'
+  c.lineWidth = 2
+  for (let i = 0; i < 9; i++) {
+    c.beginPath()
+    for (let x = TUB.x; x <= TUB.x + TUB.w; x += 10) {
+      const y = TUB.y + 24 + i * 42 + Math.sin(x * 0.045 + t * 1.3 + i) * 6 + Math.sin(x * 0.02 - t + i * 2) * 4
+      x === TUB.x ? c.moveTo(x, y) : c.lineTo(x, y)
+    }
+    c.stroke()
+  }
+  c.globalAlpha = 1
+  // ちょうちんの明かりが水に映る
+  for (const [lx, col] of [[70, 'rgba(255,170,80,.28)'], [215, 'rgba(255,110,90,.24)']]) {
+    const gy = TUB.y + 50 + Math.sin(t * 0.8 + lx) * 4
+    const lg = c.createRadialGradient(lx, gy, 2, lx, gy, 70)
+    lg.addColorStop(0, col); lg.addColorStop(1, 'rgba(255,170,80,0)')
+    c.fillStyle = lg
+    c.fillRect(lx - 80, gy - 80, 160, 160)
+  }
+  if (S) for (const f of S.fish) drawFish(f)
+  // 波紋
+  if (S) for (const r of S.ripples) {
+    c.strokeStyle = `rgba(255,255,255,${Math.max(0, r.a) * 0.6})`
+    c.lineWidth = 1.5
+    c.beginPath(); c.arc(r.x, r.y, r.r, 0, 7); c.stroke()
+  }
+  c.restore()
+  // 水面のつや
+  rr(TUB.x, TUB.y, TUB.w, TUB.h, TUB.r)
+  const gl = c.createLinearGradient(TUB.x, TUB.y, TUB.x + TUB.w, TUB.y + TUB.h)
+  gl.addColorStop(0, 'rgba(255,255,255,.18)'); gl.addColorStop(0.35, 'rgba(255,255,255,0)')
+  c.fillStyle = gl; c.fill()
+  // ポイ
+  if (S?.poi) drawPoi(S.poi.x, S.poi.y, S.poi.dur, true)
+  if (S && S.tear > 0 && S.torn) { c.globalAlpha = Math.min(1, S.tear * 1.5); drawPoi(S.torn.x, S.torn.y - (0.9 - S.tear) * 30, 0, false); c.globalAlpha = 1 }
+  // すくった点
+  if (S?.flash) {
+    c.globalAlpha = 1 - S.flash.t
+    c.fillStyle = '#fff'
+    c.font = '800 22px system-ui, sans-serif'
+    c.textAlign = 'center'
+    c.fillText(`+${S.flash.n}`, S.flash.x, S.flash.y - 40 - S.flash.t * 24)
+    c.globalAlpha = 1
+  }
+}
+function drawPoi(x, y, dur, wet) {
+  // 紙（弱るほど透けて、しわが出る）
+  c.save()
+  c.translate(x, y)
+  c.fillStyle = `rgba(255,255,255,${wet ? 0.35 + dur * 0.35 : 0.2})`
+  c.beginPath(); c.arc(0, 0, R0, 0, 7); c.fill()
+  if (dur < 0.6 || !wet) {
+    c.strokeStyle = 'rgba(255,255,255,.75)'
+    c.lineWidth = 1
+    const n = !wet ? 7 : Math.ceil((0.6 - dur) * 10)
+    for (let i = 0; i < n; i++) { const a = i * 2.4; c.beginPath(); c.moveTo(Math.cos(a) * 4, Math.sin(a) * 4); c.lineTo(Math.cos(a + 0.3) * R0 * 0.9, Math.sin(a + 0.3) * R0 * 0.9); c.stroke() }
+  }
+  if (!wet) { c.fillStyle = 'rgba(27,111,184,.9)'; c.beginPath(); c.arc(4, -3, R0 * 0.62, 0, 7); c.fill() }
+  // 枠と持ち手
+  c.strokeStyle = '#e3485a'
+  c.lineWidth = 4
+  c.beginPath(); c.arc(0, 0, R0, 0, 7); c.stroke()
+  c.fillStyle = '#e3485a'
+  c.translate(R0 * 0.72, R0 * 0.72)
+  c.rotate(-0.78)
+  rr(-5, 0, 10, 46, 5)
+  c.fill()
+  c.restore()
+}
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000 || 0)
+  last = now
+  if (S && !document.hidden) step(dt)
+  draw(dt)
+  raf = requestAnimationFrame(loop)
+}
+
+K.$('#new').onclick = async () => {
+  if (S && !S.over && S.score > 0) {
+    const r = await K.dialog({ title: '新しく始めますか？', body: '<p>いまの点数はなくなります。</p>', buttons: [{ label: '新しく始める', value: 1, primary: true }, { label: 'つづける', value: null }] })
+    if (!r) return
+  }
+  newGame()
+}
+K.$('#help').onclick = () => K.help('金魚すくいの遊び方', `<ul><li>たらいに指を置くと、ポイ（紙のあみ）が水に入ります。指をはなすと持ち上げて、ポイの上にいる金魚をすくいます。</li><li>ポイを速く動かすと紙がすぐ弱り、金魚も逃げます。<b>じっと待って、金魚が上に来たらはなす</b>のがこつ。</li><li>水に入れているだけでも少しずつ弱ります。重い金魚（黒い出目金）や、たくさんを一度にすくうと、やぶれることがあります。</li><li>赤は1点、黒は2点、金色は5点。ポイは3本です。</li></ul>`)
+
+// 動作の確認用に、いまの状態を読めるようにする（書きかえはしない）
+K.peek = () => S
+fit()
+if (K.cover) {
+  newGame()
+  S.fish = [fish('aka'), fish('aka'), fish('kuro'), fish('kin'), fish('aka'), fish('chibi'), fish('aka'), fish('kuro'), fish('aka')]
+  const spots = [[80, 120, 0.4], [200, 95, 2.6], [150, 250, -0.6], [110, 200, 0.2], [230, 220, 3.4], [70, 300, -1.2], [210, 320, 2.2], [60, 60, 0.9], [240, 160, 1.8]]
+  S.fish.forEach((f, i) => Object.assign(f, { x: spots[i][0], y: spots[i][1], a: spots[i][2], ph: i }))
+  S.poi = { x: 168, y: 178, dur: 0.9, sp: 0 }
+  S.ripples = [{ x: 168, y: 178, r: 44, a: 0.5 }, { x: 168, y: 178, r: 60, a: 0.3 }]
+  draw(0)
+} else {
+  newGame()
+  requestAnimationFrame((t) => { last = t; loop(t) })
+  K.setup({ title: '金魚すくい', fields: [], note: 'ポイが紙なので、速く動かすとやぶれます。金魚が上に来るのをじっと待って、指をはなしてすくいます。', start: 'すくう' }).then(() => hud())
+}
+}
+</script>
+</body>
+</html>

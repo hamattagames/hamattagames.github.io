@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ブロック崩し</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+.box{position:relative;width:min(100cqw,calc(100cqh * .75));aspect-ratio:3/4;touch-action:none}
+canvas{display:block;width:100%;height:100%;border-radius:16px;background:#101326;box-shadow:0 18px 40px rgba(0,0,0,.45);cursor:none}
+.ov{position:absolute;inset:0;display:grid;place-items:center;text-align:center;pointer-events:none;padding:20px;color:#f5f3ef}
+.ov b{display:block;font-size:20px;text-shadow:0 2px 8px rgba(0,0,0,.6)}
+.ov small{color:#c9cdf0;font-size:13px}
+.cover .box{position:absolute;left:0;top:0;width:100cqw}.cover canvas{border-radius:0}.cover .ov{display:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">ブロック崩し<small>指を左右に動かしてボールを打ち返す</small></div>
+    <div class="acts">
+      <button class="b" id="pause" type="button">一時停止</button>
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="box" id="box"><canvas id="cv" aria-label="ブロック崩しの画面"></canvas><div class="ov" id="ov"></div></div></div>
+  <div class="foot chips"><span class="chip">スコア <b id="sc">0</b></span><span class="chip">ステージ <b id="lv">1</b></span><span class="chip">のこり <b id="lf">♥♥♥</b></span><span class="chip dim">ベスト <b id="best">0</b></span></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+// 中では 360×480 の座標で動かし、画面の大きさに合わせて描く
+const W = 360, H = 480, COLS = 9
+const COLORS = ['#ff5d6c', '#ff9f43', '#ffd23f', '#5fd38d', '#4fb3ff', '#a78bfa']
+const cv = K.$('#cv'), ctx = cv.getContext('2d'), ov = K.$('#ov'), box = K.$('#box')
+let S = null, raf = 0, lastT = 0
+function fit() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1
+  cv.width = Math.round(r.width * d)
+  cv.height = Math.round(r.height * d)
+}
+addEventListener('resize', () => { fit(); S && render() })
+function bricksFor(level) {
+  const out = [], bw = (W - 20) / COLS, bh = 16
+  const rows = Math.min(4 + level, 9)
+  for (let r = 0; r < rows; r++) for (let c = 0; c < COLS; c++) {
+    // ステージごとに形を変える
+    const skip = level % 3 === 2 ? (r + c) % 2 === 1 && r > 1 : level % 3 === 0 ? Math.abs(c - 4) > r + 1 : false
+    if (skip) continue
+    const hard = level >= 3 && r < Math.floor(level / 3)
+    out.push({ x: 10 + c * bw + 2, y: 54 + r * (bh + 5), w: bw - 4, h: bh, hp: hard ? 2 : 1, color: hard ? '#c9ccd8' : COLORS[r % COLORS.length] })
+  }
+  return out
+}
+function newBall(stuck = true) { return { x: S.px, y: H - 44, vx: 0, vy: 0, r: 6, stuck } }
+function startLevel(level) {
+  S.level = level
+  S.bricks = bricksFor(level)
+  S.balls = [newBall()]
+  S.pw = Math.max(54, 78 - level * 3)
+  K.$('#lv').textContent = level
+  ov.innerHTML = `<div><b>ステージ ${level}</b><small>タップで発射</small></div>`
+}
+function reset() {
+  cancelAnimationFrame(raf)
+  S = { px: W / 2, pw: 78, score: 0, lives: 3, level: 1, bricks: [], balls: [], paused: false, over: false, items: [] }
+  startLevel(1)
+  hud()
+  K.$('#best').textContent = K.getBest('score') || 0
+  lastT = performance.now()
+  raf = requestAnimationFrame(tick)
+}
+function hud() {
+  K.$('#sc').textContent = S.score
+  K.$('#lf').textContent = '♥'.repeat(Math.max(0, S.lives)) || '−'
+}
+function launch() {
+  for (const b of S.balls) if (b.stuck) {
+    b.stuck = false
+    const sp = 260 + S.level * 18
+    const a = -Math.PI / 2 + (Math.random() - 0.5) * 0.6
+    b.vx = Math.cos(a) * sp
+    b.vy = Math.sin(a) * sp
+  }
+  ov.innerHTML = ''
+}
+function update(dt) {
+  for (const b of S.balls) {
+    if (b.stuck) { b.x = S.px; b.y = H - 44; continue }
+    // 速いときは細かく分けて動かす（すり抜け防止）
+    const steps = Math.ceil((Math.hypot(b.vx, b.vy) * dt) / 4)
+    for (let k = 0; k < steps; k++) {
+      b.x += (b.vx * dt) / steps
+      b.y += (b.vy * dt) / steps
+      if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx) }
+      if (b.x > W - b.r) { b.x = W - b.r; b.vx = -Math.abs(b.vx) }
+      if (b.y < b.r + 30) { b.y = b.r + 30; b.vy = Math.abs(b.vy) }
+      // パドル: 当たった位置で角度が変わる
+      const py = H - 36
+      if (b.vy > 0 && b.y + b.r >= py && b.y + b.r <= py + 14 && Math.abs(b.x - S.px) <= S.pw / 2 + b.r) {
+        const off = (b.x - S.px) / (S.pw / 2)
+        const sp = Math.min(Math.hypot(b.vx, b.vy) * 1.012, 560)
+        const a = -Math.PI / 2 + off * 1.05
+        b.vx = Math.cos(a) * sp
+        b.vy = Math.sin(a) * sp
+        b.y = py - b.r
+      }
+      for (const br of S.bricks) {
+        if (br.hp <= 0) continue
+        if (b.x + b.r < br.x || b.x - b.r > br.x + br.w || b.y + b.r < br.y || b.y - b.r > br.y + br.h) continue
+        // どの面に当たったか
+        const ox = Math.min(b.x + b.r - br.x, br.x + br.w - (b.x - b.r)), oy = Math.min(b.y + b.r - br.y, br.y + br.h - (b.y - b.r))
+        if (ox < oy) b.vx = -b.vx; else b.vy = -b.vy
+        br.hp--
+        K.sfx('place')
+        S.score += br.hp <= 0 ? 10 * S.level : 5
+        if (br.hp <= 0 && Math.random() < 0.08) S.items.push({ x: br.x + br.w / 2, y: br.y, kind: Math.random() < 0.5 ? 'wide' : 'multi' })
+        if (br.hp > 0) br.color = '#8e92a8'
+        hud()
+        break
+      }
+    }
+  }
+  // アイテム
+  for (const it of S.items) {
+    it.y += 120 * dt
+    if (it.y > H - 40 && it.y < H - 24 && Math.abs(it.x - S.px) < S.pw / 2 + 8) {
+      it.got = true
+      if (it.kind === 'wide') { S.pw = Math.min(130, S.pw + 26); K.toast('パドルが長くなった！') }
+      else { const b = S.balls.find((x) => !x.stuck); if (b) { S.balls.push({ ...b, vx: -b.vx }, { ...b, vx: b.vx * 0.6, vy: b.vy * 1.1 }); K.toast('ボールが増えた！') } }
+    }
+  }
+  S.items = S.items.filter((it) => !it.got && it.y < H)
+  const before = S.balls.length
+  S.balls = S.balls.filter((b) => b.y < H + 20)
+  if (before && !S.balls.length) {
+    S.lives--
+    K.sfx('note')
+    hud()
+    if (navigator.vibrate) navigator.vibrate(30)
+    if (S.lives <= 0) return gameOver()
+    S.balls = [newBall()]
+    S.pw = Math.max(54, 78 - S.level * 3)
+    ov.innerHTML = '<div><b>おしい！</b><small>タップで発射</small></div>'
+  }
+  if (S.bricks.every((b) => b.hp <= 0)) {
+    S.score += 100 * S.level
+    hud()
+    K.toast(`ステージ ${S.level} クリア！`)
+    startLevel(S.level + 1)
+  }
+}
+function render() {
+  const sx = cv.width / W, sy = cv.height / H
+  ctx.setTransform(sx, 0, 0, sy, 0, 0)
+  const g = ctx.createLinearGradient(0, 0, 0, H)
+  g.addColorStop(0, '#161a36'); g.addColorStop(1, '#0c0e1d')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, W, H)
+  ctx.fillStyle = 'rgba(255,255,255,.06)'
+  ctx.fillRect(0, 28, W, 2)
+  for (const br of S.bricks) {
+    if (br.hp <= 0) continue
+    ctx.fillStyle = br.color
+    ctx.beginPath(); ctx.roundRect(br.x, br.y, br.w, br.h, 4); ctx.fill()
+    ctx.fillStyle = 'rgba(255,255,255,.25)'
+    ctx.fillRect(br.x + 3, br.y + 2, br.w - 6, 3)
+  }
+  for (const it of S.items) {
+    ctx.fillStyle = it.kind === 'wide' ? '#4fb3ff' : '#ff9f43'
+    ctx.beginPath(); ctx.roundRect(it.x - 12, it.y - 7, 24, 14, 7); ctx.fill()
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+    ctx.fillText(it.kind === 'wide' ? '↔' : '×3', it.x, it.y + 1)
+  }
+  // パドル
+  const pg = ctx.createLinearGradient(0, H - 36, 0, H - 24)
+  pg.addColorStop(0, '#fdf6e7'); pg.addColorStop(1, '#c9bfa9')
+  ctx.fillStyle = pg
+  ctx.beginPath(); ctx.roundRect(S.px - S.pw / 2, H - 36, S.pw, 12, 6); ctx.fill()
+  for (const b of S.balls) {
+    ctx.fillStyle = '#fff'
+    ctx.shadowColor = 'rgba(255,255,255,.6)'; ctx.shadowBlur = 10
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill()
+    ctx.shadowBlur = 0
+  }
+}
+function tick(now) {
+  const dt = Math.min(0.033, (now - lastT) / 1000)
+  lastT = now
+  if (!S.paused && !S.over) update(dt)
+  render()
+  if (!S.over) raf = requestAnimationFrame(tick)
+}
+async function gameOver() {
+  S.over = true
+  render()
+  const rec = K.best('score', S.score)
+  K.$('#best').textContent = rec.best
+  await K.sleep(400)
+  const r = await K.dialog({ end: true, title: 'ゲームオーバー', big: String(S.score), body: `<p>ステージ ${S.level} まで・${rec.isNew && rec.prev != null ? 'ベスト更新！' : `ベスト ${rec.best}`}</p>`, buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '見る', value: null }] })
+  if (r) reset()
+}
+// 操作: 指やマウスの位置にパドルを合わせる。タップで発射
+function toX(e) { const r = cv.getBoundingClientRect(); return ((e.clientX - r.left) / r.width) * W }
+box.addEventListener('pointerdown', (e) => { if (!S) return; S.px = Math.max(S.pw / 2, Math.min(W - S.pw / 2, toX(e))); launch() })
+box.addEventListener('pointermove', (e) => { if (!S || S.paused) return; S.px = Math.max(S.pw / 2, Math.min(W - S.pw / 2, toX(e))) })
+const keys = {}
+addEventListener('keydown', (e) => { keys[e.key] = true; if (e.key === ' ' && S) { e.preventDefault(); launch() } })
+addEventListener('keyup', (e) => { keys[e.key] = false })
+setInterval(() => { if (!S || S.paused) return; const v = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0); if (v) S.px = Math.max(S.pw / 2, Math.min(W - S.pw / 2, S.px + v * 7)) }, 16)
+K.$('#pause').onclick = () => {
+  if (!S || S.over) return
+  S.paused = !S.paused
+  K.$('#pause').textContent = S.paused ? '再開' : '一時停止'
+  ov.innerHTML = S.paused ? '<div><b>一時停止中</b></div>' : ''
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && S && !S.paused && !S.over) K.$('#pause').click() })
+K.$('#new').onclick = () => reset()
+K.$('#help').onclick = () => K.help('ブロック崩しの遊び方', `<ul><li>画面の上で指（マウス）を左右に動かすと、パドルがついてきます。タップでボールを発射します。</li><li>ボールを落とさないように打ち返して、ブロックを全部こわすと次のステージです。</li><li>パドルの端で打つほど、ボールはななめに飛びます。</li><li>灰色のブロックは2回当てるとこわれます。ときどき落ちてくるアイテムを取ると、パドルが長くなったり、ボールが増えたりします。</li><li>ボールを3回落とすと終わりです。</li></ul>`)
+fit()
+if (K.cover) {
+  reset()
+  cancelAnimationFrame(raf)
+  S.level = 2; S.bricks = bricksFor(2); S.bricks.forEach((b, i) => { if (i % 7 === 3 || i > 40) b.hp = 0 })
+  S.balls = [{ x: 214, y: 214, vx: 0, vy: 0, r: 6 }]
+  S.px = 170
+  ov.innerHTML = ''
+  render()
+} else reset()
+}
+</script>
+</body>
+</html>

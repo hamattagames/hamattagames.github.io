@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ドット＆ボックス</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--p1:#ff7347;--p2:#4fb3ff;--paper:#f6f1e7;--dot:#2b2722}
+.bd{position:relative;width:100%;height:100%;background:var(--paper);border-radius:18px;box-shadow:var(--depth)}
+.bd svg{position:absolute;inset:0;width:100%;height:100%}
+.ln{stroke:transparent;stroke-linecap:round;pointer-events:none}
+.hit{stroke:transparent;cursor:pointer;stroke-linecap:round}
+.hit:hover+.ln{stroke:rgba(0,0,0,.12)}
+.ln.on1{stroke:var(--p1)}.ln.on2{stroke:var(--p2)}
+.ln.new{animation:ld .25s ease}
+@keyframes ld{from{opacity:.2}}
+.box{opacity:0;transition:opacity .25s}
+.box.b1{fill:var(--p1);opacity:.28}.box.b2{fill:var(--p2);opacity:.28}
+.bx{font-weight:900;font-family:var(--f);text-anchor:middle;dominant-baseline:central;pointer-events:none}
+.bx.b1{fill:var(--p1)}.bx.b2{fill:var(--p2)}
+.dt{fill:var(--dot)}
+.sc{display:flex;gap:8px}
+.sc .chip{min-width:110px;justify-content:space-between}
+.cover .bd{border-radius:0}
+.cover .sq{left:50%;width:100cqh;transform:translate(-50%,-50%)}
+.cover body{background:#efe7d6}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="bd" id="bd" aria-label="ドット＆ボックスの盤"></div></div></div>
+  <div class="foot sc"><span class="chip" id="c1"><span><span class="dot" style="background:var(--p1)"></span> <span id="l1">あなた</span></span><b id="s1">0</b></span><span class="chip" id="c2"><span><span class="dot" style="background:var(--p2)"></span> <span id="l2">CPU</span></span><b id="s2">0</b></span></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+// 線: よこ線 h[r][c]（r=0..n, c=0..n-1）、たて線 v[r][c]（r=0..n-1, c=0..n）。番号でまとめて持つ
+const bd = K.$('#bd'), st = K.$('#st')
+let S = null, G = null // G: 盤の形（線と箱の対応）
+function geometry(n) {
+  const lines = [] // {id, kind, r, c, boxes:[...]}
+  const boxLines = Array.from({ length: n * n }, () => [])
+  const add = (kind, r, c) => {
+    const id = lines.length, boxes = []
+    if (kind === 'h') { if (r > 0) boxes.push((r - 1) * n + c); if (r < n) boxes.push(r * n + c) }
+    else { if (c > 0) boxes.push(r * n + c - 1); if (c < n) boxes.push(r * n + c) }
+    lines.push({ id, kind, r, c, boxes })
+    for (const b of boxes) boxLines[b].push(id)
+  }
+  for (let r = 0; r <= n; r++) for (let c = 0; c < n; c++) add('h', r, c)
+  for (let r = 0; r < n; r++) for (let c = 0; c <= n; c++) add('v', r, c)
+  return { n, lines, boxLines }
+}
+const sidesOf = (drawn, b) => G.boxLines[b].reduce((k, l) => k + (drawn[l] ? 1 : 0), 0)
+/** 線 l を引いたら完成する箱 */
+const completes = (drawn, l) => G.lines[l].boxes.filter((b) => sidesOf(drawn, b) === 3)
+// ── コンピュータ ──
+function chainSize(drawn, l) {
+  // l を引いて相手に渡したとき、相手が続けて取れる箱の数
+  const d = drawn.slice()
+  d[l] = 1
+  let total = 0, again = true
+  while (again) {
+    again = false
+    for (let x = 0; x < d.length; x++) {
+      if (d[x]) continue
+      const got = completes(d, x)
+      if (got.length) { d[x] = 1; total += got.length; again = true }
+    }
+  }
+  return total
+}
+function cpuMove(drawn, level) {
+  const free = G.lines.map((l) => l.id).filter((l) => !drawn[l])
+  const taking = free.filter((l) => completes(drawn, l).length)
+  const mistake = level === 1 ? 0.45 : level === 2 ? 0.12 : 0
+  if (taking.length && Math.random() >= mistake / 2) return taking[K.rand(taking.length)]
+  // 3辺目を作らない（相手に箱を渡さない）線
+  const safe = free.filter((l) => !completes(drawn, l).length && G.lines[l].boxes.every((b) => sidesOf(drawn, b) < 2))
+  if (safe.length && Math.random() >= mistake) return safe[K.rand(safe.length)]
+  if (Math.random() < mistake) return free[K.rand(free.length)]
+  // 渡すしかないときは、取られる箱がいちばん少ない線
+  let best = free[0], bv = Infinity
+  for (const l of K.shuffle(free.slice())) {
+    const v = chainSize(drawn, l)
+    if (v < bv) { bv = v; best = l }
+  }
+  return best
+}
+
+// ── 画面 ──
+const W = 100
+let svgEls = null
+function build(n) {
+  G = geometry(n)
+  const pad = 9, step = (W - 2 * pad) / n
+  const P = (r, c) => [pad + c * step, pad + r * step]
+  let h = `<svg viewBox="0 0 ${W} ${W}" role="img" aria-label="点と線">`
+  for (let b = 0; b < n * n; b++) { const [x, y] = P((b / n) | 0, b % n); h += `<rect class="box" data-b="${b}" x="${x}" y="${y}" width="${step}" height="${step}"/><text class="bx" data-t="${b}" x="${x + step / 2}" y="${y + step / 2}" font-size="${step * 0.42}"></text>` }
+  for (const l of G.lines) {
+    const [x1, y1] = P(l.r, l.c), [x2, y2] = l.kind === 'h' ? P(l.r, l.c + 1) : P(l.r + 1, l.c)
+    h += `<g><line class="hit" data-l="${l.id}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke-width="${step * 0.36}"/><line class="ln" data-ln="${l.id}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke-width="${Math.max(1.4, step * 0.09)}"/></g>`
+  }
+  for (let r = 0; r <= n; r++) for (let c = 0; c <= n; c++) { const [x, y] = P(r, c); h += `<circle class="dt" cx="${x}" cy="${y}" r="${Math.max(1.1, step * 0.07)}"/>` }
+  h += '</svg>'
+  bd.innerHTML = h
+  bd.querySelectorAll('.hit').forEach((e) => e.addEventListener('click', () => tap(+e.dataset.l)))
+  svgEls = { ln: [...bd.querySelectorAll('.ln')], box: [...bd.querySelectorAll('.box')], txt: [...bd.querySelectorAll('.bx')] }
+}
+const human = () => S.set.mode === 'two' || S.turn === S.you
+const pname = (p) => (S.set.mode === 'two' ? (p === 1 ? 'オレンジ' : 'あお') : p === S.you ? 'あなた' : 'コンピュータ')
+function draw(newL = -1) {
+  for (const l of G.lines) {
+    const e = svgEls.ln[l.id]
+    const cls = 'ln' + (S.drawn[l.id] ? ' on' + S.drawn[l.id] : '') + (l.id === newL ? ' new' : '')
+    if (e.getAttribute('class') !== cls) e.setAttribute('class', cls)
+  }
+  for (let b = 0; b < G.n * G.n; b++) {
+    svgEls.box[b].setAttribute('class', 'box' + (S.owner[b] ? ' b' + S.owner[b] : ''))
+    svgEls.txt[b].setAttribute('class', 'bx' + (S.owner[b] ? ' b' + S.owner[b] : ''))
+    svgEls.txt[b].textContent = S.owner[b] ? (S.owner[b] === 1 ? '●' : '■') : ''
+  }
+  K.$('#s1').textContent = S.owner.filter((o) => o === 1).length
+  K.$('#s2').textContent = S.owner.filter((o) => o === 2).length
+  K.$('#l1').textContent = pname(1); K.$('#l2').textContent = pname(2)
+  K.$('#c1').classList.toggle('on', S.turn === 1 && !S.over)
+  K.$('#c2').classList.toggle('on', S.turn === 2 && !S.over)
+  if (S.over) return
+  st.innerHTML = human() ? `${S.set.mode === 'two' ? pname(S.turn) + 'の番' : 'あなたの番'}<small>点と点のあいだをタップして線を引く</small>` : 'コンピュータの番…<small>箱を閉じると、もう一度引けます</small>'
+}
+function tap(l) {
+  if (!S || S.busy || S.over || !human() || S.drawn[l]) return
+  play(l)
+}
+function play(l) {
+  S.drawn[l] = S.turn
+  const got = G.lines[l].boxes.filter((b) => sidesOf(S.drawn, b) === 4 && !S.owner[b])
+  for (const b of got) S.owner[b] = S.turn
+  if (!got.length) S.turn = 3 - S.turn
+  draw(l)
+  if (S.owner.every(Boolean)) return end()
+  next()
+}
+async function next() {
+  if (human()) return
+  S.busy = true
+  draw()
+  await K.sleep(380)
+  S.busy = false
+  play(cpuMove(S.drawn, S.set.level))
+}
+async function end() {
+  S.over = true
+  draw()
+  const a = S.owner.filter((o) => o === 1).length, c = S.owner.filter((o) => o === 2).length
+  const title = a === c ? '引き分け' : S.set.mode === 'two' ? `${a > c ? 'オレンジ' : 'あお'}の勝ち` : (a > c) === (S.you === 1) ? 'あなたの勝ち！' : 'コンピュータの勝ち'
+  st.innerHTML = `${title}<small>${a} − ${c}</small>`
+  await K.sleep(500)
+  const r = await K.dialog({ end: true, title, big: `${a} − ${c}`, body: '<p>取った箱の数</p>', buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '盤を見る', value: null }] })
+  if (r) start(S.set)
+}
+function start(set) {
+  build(set.size)
+  S = { set, drawn: new Array(G.lines.length).fill(0), owner: new Array(set.size * set.size).fill(0), turn: 1, you: set.mode === 'cpu' ? (K.youFirst(set) ? 1 : 2) : 1, busy: false, over: false }
+  draw()
+  next()
+}
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved, title: first ? 'ドット＆ボックス' : '新しく始める', fields: [...K.VS, { key: 'size', label: '盤の大きさ', choices: [[3, '3×3'], [4, '4×4'], [5, '5×5']], def: 4 }], note: first ? '点と点を線でつなぎ、4辺目を引いて箱を閉じたら自分のもの。箱を閉じたら、もう一度引けます。' : null })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set)
+  else if (first) start({ mode: 'cpu', level: 2, side: 'first', size: 4 })
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  build(s.set.size); S = s; draw(); next()
+}
+K.autosave(() => (S && !S.over && S.drawn.some(Boolean) ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#help').onclick = () => K.help('ドット＆ボックスの遊び方', `<ul>
+<li>となり合う点と点のあいだをタップして、線を1本ずつ引きます。</li>
+<li>箱の4辺目を引いた人が、その箱をもらえます。箱を閉じたら、続けてもう1本引けます。</li>
+<li>全部の箱が埋まったら終わり。箱を多く取ったほうの勝ちです。</li>
+<li>3辺目を引くと、相手に箱を取られてしまいます。最後は、どの列を相手に渡すかの勝負です。</li></ul>`)
+if (K.cover) {
+  start({ mode: 'two', level: 2, side: 'first', size: 4 })
+  const seq = [0, 1, 4, 5, 20, 21, 25, 26, 2, 22, 6, 23, 8, 9, 13, 28, 30, 10, 3, 24, 29, 14]
+  for (const l of seq) if (!S.drawn[l]) play(l)
+  S.over = true
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>

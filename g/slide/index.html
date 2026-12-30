@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>スライドパズル</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../_kit/kit.css">
+<style>
+:root{--frame:#24323d}
+.bd{position:relative;width:100%;height:100%;background:var(--frame);border-radius:18px;box-shadow:var(--depth),inset 0 0 0 3px rgba(255,255,255,.06);touch-action:none}
+.t{position:absolute;border:0;padding:0;border-radius:12px;display:grid;place-items:center;font-weight:900;font-variant-numeric:tabular-nums;color:#1f2a33;cursor:pointer;transition:left .12s ease,top .12s ease;background:linear-gradient(160deg,#fdf6e7,#eadcc0);box-shadow:inset 0 -4px 0 rgba(0,0,0,.12),0 3px 6px rgba(0,0,0,.25)}
+.t.ok{background:linear-gradient(160deg,#ffd9b8,#ffb98a)}
+.t:focus-visible{outline:3px solid var(--hot);outline-offset:-3px}
+.done .t{background:linear-gradient(160deg,#c9f2d6,#9fe0b4)}
+.chips .chip{font-size:15px}
+.cover .bd{border-radius:0}
+.cover .sq{left:50%;width:96cqh;transform:translate(-50%,-50%)}
+.cover body{background:radial-gradient(circle at 50% 40%,#33485a,#0f0f11 80%)}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="st" id="st">準備中…</div>
+    <div class="acts">
+      <button class="b" id="new" type="button">新しく</button>
+      <button class="b" id="help" type="button" aria-label="遊び方">?</button>
+    </div>
+  </div>
+  <div class="stage"><div class="sq"><div class="bd" id="bd" aria-label="スライドパズル"></div></div></div>
+  <div class="foot chips"><span class="chip">手数 <b id="mv">0</b></span><span class="chip">⏱ <b id="tm">0:00</b></span><span class="chip dim" id="bs"></span></div>
+</div>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+const bd = K.$('#bd'), st = K.$('#st')
+let S = null, timer = 0
+function place(e, i, n) {
+  const g = 2.4, size = (100 - g * (n + 1)) / n
+  const r = (i / n) | 0, c = i % n
+  e.style.width = e.style.height = size + '%'
+  e.style.left = g + c * (size + g) + '%'
+  e.style.top = g + r * (size + g) + '%'
+}
+function shuffle(n) {
+  // 解ける並びにするため、そろった状態からランダムに動かす
+  const b = [...Array(n * n).keys()].map((i) => (i + 1) % (n * n))
+  let blank = n * n - 1, prev = -1
+  for (let k = 0; k < n * n * 40; k++) {
+    const r = (blank / n) | 0, c = blank % n
+    const nb = [r > 0 && blank - n, r < n - 1 && blank + n, c > 0 && blank - 1, c < n - 1 && blank + 1].filter((x) => x !== false && x !== prev)
+    const j = nb[K.rand(nb.length)]
+    ;[b[blank], b[j]] = [b[j], b[blank]]
+    prev = blank
+    blank = j
+  }
+  return b
+}
+const solved = (b) => b.every((v, i) => v === (i + 1) % b.length)
+function draw() {
+  const { b, n } = S
+  for (let i = 0; i < b.length; i++) {
+    const v = b[i]
+    if (!v) continue
+    const e = S.els[v]
+    place(e, i, n)
+    e.classList.toggle('ok', v === i + 1)
+    e.setAttribute('aria-label', `${v}`)
+  }
+  K.$('#mv').textContent = S.moves
+  drawTime()
+  const best = K.getBest('moves' + n)
+  K.$('#bs').textContent = best ? `ベスト ${best}手` : `${n}×${n}`
+}
+const elapsed = () => (S.started ? ((S.ended || performance.now()) - S.started) / 1000 : 0)
+function drawTime() { K.$('#tm').textContent = K.clock(elapsed()) }
+function tapTile(v) {
+  if (!S || S.over) return
+  const { b, n } = S
+  const i = b.indexOf(v), blank = b.indexOf(0)
+  const ri = (i / n) | 0, ci = i % n, rb = (blank / n) | 0, cb = blank % n
+  // 同じ行・列なら、あいだのタイルもまとめてすべらせる
+  if (ri !== rb && ci !== cb) return
+  let k = blank
+  while (k !== i) {
+    const from = k - (ri === rb ? (cb > ci ? 1 : -1) : rb > ri ? n : -n)
+    ;[b[k], b[from]] = [b[from], b[k]]
+    k = from
+    S.moves++
+  }
+  if (!S.started) { S.started = performance.now(); timer = setInterval(drawTime, 500) }
+  draw()
+  if (solved(b)) win()
+  else K.resume.save()
+}
+async function win() {
+  S.over = true
+  S.ended = performance.now()
+  clearInterval(timer)
+  bd.classList.add('done')
+  const t = Math.round(elapsed())
+  const rec = K.best('moves' + S.n, S.moves, (a, b) => a < b)
+  K.best('time' + S.n, t, (a, b) => a < b)
+  st.innerHTML = `そろいました！<small>${S.moves}手・${K.clock(t)}</small>`
+  draw()
+  await K.sleep(500)
+  const r = await K.dialog({ end: true, title: 'そろいました！', big: `${S.moves}手`, body: `<p>${K.clock(t)}・${rec.isNew && rec.prev != null ? '手数の自己ベスト更新！' : `いちばん少ない手数 ${rec.best}手`}</p>`, buttons: [{ label: 'もう一度', value: 1, primary: true }, { label: '見る', value: null }] })
+  if (r) start(S.n)
+}
+function start(n) {
+  clearInterval(timer)
+  bd.classList.remove('done')
+  bd.innerHTML = ''
+  let b = shuffle(n)
+  while (solved(b)) b = shuffle(n)
+  S = { n, b, moves: 0, started: 0, ended: 0, over: false, els: {} }
+  for (let v = 1; v < n * n; v++) {
+    const e = K.h('button', { class: 't', type: 'button', style: { fontSize: `min(${(38 / n).toFixed(1)}cqw,${(38 / n).toFixed(1)}cqh)` }, onclick: () => tapTile(v) }, String(v))
+    bd.append(e)
+    S.els[v] = e
+  }
+  st.innerHTML = `数字を1から順に並べる<small>空きのとなりのタイルをタップ</small>`
+  draw()
+}
+K.swipe(bd, (dir) => {
+  if (!S) return
+  // スワイプした向きに、空きのとなりのタイルを動かす
+  const { b, n } = S, blank = b.indexOf(0), r = (blank / n) | 0, c = blank % n
+  const j = { left: c < n - 1 && blank + 1, right: c > 0 && blank - 1, up: r < n - 1 && blank + n, down: r > 0 && blank - n }[dir]
+  if (j !== false && j != null) tapTile(b[j])
+})
+async function newGame(first) {
+  const saved = first ? K.resume.load() : null
+  const set = await K.setup({ resume: !!saved, title: first ? 'スライドパズル' : '新しく始める', fields: [{ key: 'n', label: '大きさ', choices: [[3, '3×3'], [4, '4×4'], [5, '5×5']], def: 4 }], note: first ? 'タイルをすべらせて、左上から1、2、3…と順に並べます。' : null })
+  if (set?.resume || (!set && saved)) return resumeGame(saved)
+  K.resume.clear()
+  if (set) start(set.n)
+  else if (first) start(4)
+}
+/** つづきから: 保存した状態に戻して、続きを始める */
+function resumeGame(s) {
+  start(s.n); const els = S.els; S = s; S.els = els; if (S.started) { S.started = performance.now() - (s._el || 0); clearInterval(timer); timer = setInterval(drawTime, 500) }; draw(); drawTime()
+}
+K.autosave(() => (S && !S.over && S.moves ? S : null))
+K.$('#new').onclick = () => newGame(false)
+K.$('#help').onclick = () => K.help('スライドパズルの遊び方', `<ul><li>空いているマスのとなりのタイルをタップすると、空きにすべります。同じ行や列なら、まとめてすべらせられます。</li><li>スワイプや矢印キーでも動かせます。</li><li>左上から1、2、3…と順に並べ、右下が空いたら完成です。正しい場所にあるタイルはオレンジになります。</li><li>どの問題も、必ずそろえられる並びになっています。</li></ul>`)
+if (K.cover) {
+  start(4)
+  S.b = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 12, 13, 14, 11, 15]
+  draw()
+} else newGame(true)
+}
+</script>
+</body>
+</html>
